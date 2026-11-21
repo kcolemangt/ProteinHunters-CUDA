@@ -1,0 +1,28 @@
+{
+  "name": "smoke-protein",
+  "dialect": "alphafold3",
+  "version": 1,
+  "modelSeeds": [
+    7
+  ],
+  "sequences": [
+    {
+      "protein": {
+        "id": "A",
+        "sequence": "GGGGGGGGGGGG",
+        "unpairedMsa": "",
+        "pairedMsa": "",
+        "templates": []
+      }
+    },
+    {
+      "protein": {
+        "id": "B",
+        "sequence": "ACDEFGHIKLMN",
+        "unpairedMsa": "",
+        "pairedMsa": "",
+        "templates": []
+      }
+    }
+  ]
+}

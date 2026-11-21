@@ -1,0 +1,45 @@
+# Usage
+
+The existing `proteinhunters-generate` and `proteinhunters-predict` command names,
+Python import namespace `proteinhunters`, option aliases, score meanings, and
+results CSV column order are retained.
+
+Inputs use AF3-format JSON: binder chain A first, followed by target components.
+Supported routes include protein, antibody, DNA, and RNA binders. Unsupported
+conditioning/model combinations fail validation rather than ignoring inputs.
+Nucleic binders require a separate NAMPNN entrypoint through
+`--nampnn-entrypoint`, with its `models/design_model/s_19137.pt` checkpoint;
+the LigandMPNN setup does not supply NAMPNN.
+
+For antibody design, supply the framework sequence and explicit
+`--binder-type antibody --cdr-positions 26-36,54-61,100-117` with ranges appropriate
+to that sequence. Positions are 1-based inclusive sequence indices. Fixed identities
+are preserved through optimization and redesign. Automatic CDR detection is optional
+and requires an ANARCI installation; explicit ranges do not.
+Antibody auto-selection requires `abmpnn.pt` in LigandMPNN's `model_params/` directory.
+Supply that checkpoint separately, or explicitly select a checkpoint installed by
+setup with `--mpnn-model soluble_mpnn`.
+
+Model identifiers include `boltz2`, `alphafold3`, `rosettafold3`, `opendde`,
+`protenix2`, `intellifold2`, `openbind0`, `mol1`, `chai1`, `esmfold2`, and
+`esmfold2_fast`. ESMFold2 uses `cf-ef2`; the others use `cf-af3`. Model recognition
+is separate from support for each design workflow. The CLIs enforce current model
+restrictions, required language-model dependencies, and supported conditioning.
+
+By default, prediction uses the native mixed-precision path. `--exact` selects
+FP32 scoring. Workflow budgets, optimizer schedules, seeds, and quality thresholds
+are explicit options; changing them changes the experiment.
+
+`--retention standard` avoids redundant structure copies. `--retention debug`
+retains diagnostic artifacts. `PH_KEEP_CONFIDENCES=1` retains native per-token
+confidence arrays for later rescoring. Neither retention setting changes acceptance.
+
+Native MPNN is used automatically when its binary and converted startup checkpoint
+are present. Set paths with `--mpnn-native` and `--mpnn-native-weights`, or select
+Torch explicitly with `--no-mpnn-native`.
+Convert locally obtained checkpoints with the native source's
+`mpnn/convert_weights.py`; use checkpoint-specific blob names. The default route
+uses the resident Torch worker. No weights are bundled in either repository.
+
+Treat accepted designs as computational candidates requiring independent validation.
+Failed attempts and rejected designs remain part of the reported campaign denominator.

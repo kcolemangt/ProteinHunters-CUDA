@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/yehlincho/proteinhunters-native.git",
+  "commit": "83c6f736da8f6e1735dfe4914b687d89b139bfd6",
+  "tree": "a9710b13a03efe63bdb7999def015d68e68a0554",
+  "source_directory": "native/colabfold-cuda",
+  "upstream": {
+    "repository": "https://github.com/sokrypton/colabfold-cuda",
+    "commit": "8a1c3ea3835c0a584fc2b89ac59e8bbca5a0bd51"
+  }
+}

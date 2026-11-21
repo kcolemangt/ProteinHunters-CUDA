@@ -1,0 +1,1603 @@
+"""Native structure generation and MPNN cycling; scientific acceptance is explicit."""
+
+import argparse
+import copy
+import csv
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from proteinhunters.antibody import detect_cdr_positions
+from proteinhunters.gradients import GRADIENT_MODELS
+from proteinhunters.hallucination import default_recipe, hallucinate
+from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
+from proteinhunters.job_spec import binder_strands
+from proteinhunters.job_spec import build as build_job
+from proteinhunters.metrics import (
+    binder_apo_holo_rmsd,
+    binder_rg,
+    choose_compact_candidate,
+)
+from proteinhunters.model_catalog import COMPANIONS, SOFT_MODELS
+from proteinhunters.mpnn import MpnnSession
+from proteinhunters.mpnn_native import MpnnNativeSession
+from proteinhunters.native import NativeSession
+from proteinhunters.nucleic_redesign import redesign_nucleic, reverse_complement
+from proteinhunters.redesign import interface_residues, redesign
+from proteinhunters.workers import started_workers
+from proteinhunters.workflows.predict import publish_fold
+
+DEFAULT_CF_MPNN = str(
+    (
+        Path(os.environ.get("PROTEINHUNTERS_NATIVE_ROOT", "native/colabfold-cuda"))
+        / "cf-mpnn"
+    ).absolute()
+)
+
+MAIN_COLUMNS = (
+    "id",
+    "run_id",
+    "cycle",
+    "seed",
+    "mpnn_sample_idx",
+    "binder_seq",
+    "binder_length",
+    "target_seq",
+    "target_type",
+    "ligand_smiles",
+    "ligand_ccd",
+    "nucleic_seq",
+    "nucleic_type",
+    "structure_path",
+    "yaml_path",
+    "relaxed_structure_path",
+    "iptm",
+    "ipsae",
+    "ipsae_min",
+    "ipsae_max",
+    "ipsae_mean",
+    "binder_plddt",
+    "complex_plddt",
+    "apo_plddt",
+    "ptm",
+    "mpnn_temperature",
+    "mpnn_aa_bias",
+    "mpnn_model_type",
+    "alanine_count",
+    "alanine_percentage",
+    "selection_metric",
+    "ranking_score",
+    "ipae",
+    "apo_rmsd",
+)
+
+
+def clean(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [clean(v) for v in value]
+    return str(value) if isinstance(value, Path) else value
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clean(data), indent=2, allow_nan=False) + "\n")
+
+
+def write_csv(path, records, columns=None):
+    "Write `records` as CSV."
+    fieldnames = (
+        list(columns)
+        if columns is not None
+        else sorted({k for r in records for k in r})
+    )
+    path = Path(path)
+    with path.open("w") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=fieldnames, restval="", extrasaction="ignore"
+        )
+        writer.writeheader()
+        writer.writerows(clean(records))
+
+
+def self_msa(sequence):
+    """A one-row alignment of a sequence against itself."""
+    return ">query\n" + sequence + "\n"
+
+
+def binder_self_msa_rows(protein):
+    """Rows in the binder's unpaired MSA, or 0 if it has none."""
+    return (protein.get("unpairedMsa") or "").count(">")
+
+
+def binder_entity(job):
+    """The binder's entity and its kind. The binder is chain A, protein or nucleic."""
+    entry = job["sequences"][0]
+    kind = next(iter(entry))
+    return entry[kind], kind
+
+
+def export_designs(output, template, accepted, target_hash, model):
+    """One directory per accepted design, in the shape workflows.predict reads.
+
+    predict.check_design wants prediction_input.json, generated.fasta and a
+    configuration.json carrying the originating model and the target hash, all in
+    one directory. Nothing else writes that layout.
+    """
+    exported = []
+    for index, row in enumerate(accepted):
+        sequence = row["binder_seq"]
+        design = Path(output) / "exports" / f"design-{index:03d}"
+        design.mkdir(parents=True, exist_ok=True)
+        write(design / "prediction_input.json", clean(binder_job(template, sequence)))
+        (design / "generated.fasta").write_text(">binder\n" + sequence + "\n")
+        write(
+            design / "configuration.json",
+            {
+                "model": model,
+                "target_components_unchanged_sha256": target_hash,
+                "run_id": row.get("run_id"),
+                "cycle": row.get("cycle"),
+                "binder_seq": sequence,
+                "binder_length": row.get("binder_length"),
+            },
+        )
+        exported.append(str(design))
+    return exported
+
+
+def resize_binder(template, *, length=None, sequence=None):
+    """Set the binder's length or sequence on a job read from --input.
+
+    The binder is the first entity (binder_strands). A duplex binder is refused: its
+    partner strand would have to be re-paired, which belongs with the nucleic path.
+    """
+    strands = binder_strands(template)
+    if len(strands) > 1:
+        raise ValueError(
+            "--binder-length and --binder-seq do not support a duplex binder"
+        )
+    binder = strands[0]
+    current = binder.get("sequence", "")
+    if sequence:
+        binder["sequence"] = sequence
+        return
+    if length < 1:
+        raise ValueError("--binder-length must be positive")
+    if not current:
+        raise ValueError("The binder entity has no sequence to resize")
+
+    binder["sequence"] = (current * (length // len(current) + 1))[:length]
+
+
+def binder_job(template, sequence):
+    job = copy.deepcopy(template)
+    binder, *partner = binder_strands(job)
+    binder["sequence"] = sequence
+
+    for strand in partner:
+        strand["sequence"] = reverse_complement(sequence)
+
+    if binder_self_msa_rows(binder):
+        binder["unpairedMsa"] = self_msa(sequence)
+    return job
+
+
+def score_fold(
+    worker,
+    template,
+    sequence,
+    output,
+    *,
+    recycles,
+    seed=1,
+    soft_input=None,
+    retention="standard",
+    cache=None,
+):
+    """Fold one binder sequence; with `cache`, fold each distinct request once.
+
+    Prediction is deterministic in (sequence, template, seed, budget). Soft inputs
+    carry per-call state and are never cached.
+    """
+    key = None
+    if cache is not None and soft_input is None:
+        key = (getattr(worker, "model", None), sequence, seed, recycles)
+        hit = cache.get(key)
+        if hit is not None:
+            return {**hit, "seconds": 0.0, "reused_fold": hit["cif"]}
+    output.mkdir()
+    job = binder_job(template, sequence)
+    raw = (json.dumps(clean(job), indent=2, allow_nan=False) + "\n").encode()
+    if retention == "debug":
+        (output / "prediction_input.json").write_bytes(raw)
+    result = worker.predict(
+        raw,
+        output / "native",
+        seed=seed,
+        recycles=recycles,
+        steps=200,
+        samples=1,
+        soft_input=soft_input,
+    )
+    structure, metrics = publish_fold(result, output, "holo", retention=retention)
+    candidate = {
+        "seq": sequence,
+        "cif": str(structure),
+        "seconds": result["provenance"]["client_seconds"],
+        **metrics,
+    }
+    if key is not None:
+        cache[key] = dict(candidate)
+    return candidate
+
+
+def with_binder_template(job, cif_path, binder_chain="A"):
+    "The job, with `cif_path`'s binder chain attached as a template for that chain."
+    try:
+        import gemmi
+
+        structure = gemmi.read_structure(str(cif_path))
+        structure.setup_entities()
+        model = structure[0]
+        for name in [c.name for c in model]:
+            if name != binder_chain:
+                model.remove_chain(name)
+        if not len(model) or not len(model[0]):
+            return job
+        residues = len(model[binder_chain])
+        document = structure.make_mmcif_document()
+        text = document.as_string()
+    except Exception:
+        return job
+    out = copy.deepcopy(job)
+    for entity in out["sequences"]:
+        kind = next(iter(entity))
+        if entity[kind].get("id") != binder_chain or kind != "protein":
+            continue
+        span = min(residues, len(entity[kind]["sequence"]))
+        entity[kind]["templates"] = [
+            {
+                "mmcif": text,
+                "queryIndices": list(range(span)),
+                "templateIndices": list(range(span)),
+            }
+        ]
+        return out
+    return job
+
+
+def fold_candidates(
+    worker, template, sequences, directory, *, recycles, retention, cache, workers
+):
+    """Fold one cycle's MPNN samples, one candidate record per sample.
+
+    Distinct sequences are folded once each and submitted concurrently, so client
+    start-up and featurisation overlap the server's GPU work. The server serialises
+    the folds, so results do not depend on `workers`.
+    """
+    first = {}
+    for sample, sequence in enumerate(sequences):
+        first.setdefault(sequence, sample)
+
+    def fold(item):
+        sequence, sample = item
+        return sequence, score_fold(
+            worker,
+            template,
+            sequence,
+            directory / f"candidate-{sample:03d}",
+            recycles=recycles,
+            retention=retention,
+            cache=cache,
+        )
+
+    if workers > 1 and len(first) > 1:
+        with ThreadPoolExecutor(min(workers, len(first))) as pool:
+            folds = dict(pool.map(fold, first.items()))
+    else:
+        folds = dict(fold(item) for item in first.items())
+    return [
+        dict(folds[s])
+        if first[s] == i
+        else {**folds[s], "seconds": 0.0, "reused_fold": folds[s]["cif"]}
+        for i, s in enumerate(sequences)
+    ]
+
+
+def mpnn_model_type(targets, binder_type, requested="auto"):
+    "Process and validate the requested data."
+    if binder_type in ("dna", "rna"):
+        return "na_mpnn"
+    if requested != "auto":
+        return requested
+    if any(kind in entity for entity in targets for kind in ("ligand", "dna", "rna")):
+        return "ligand_mpnn"
+    return "abmpnn" if binder_type == "antibody" else "soluble_mpnn"
+
+
+def validate_input(job):
+    """Check the job's shape and return the binder length.
+
+    The binder is chain A, protein or nucleic, and a DNA binder takes chain B as well
+    for its second strand; a nucleic binder carries no MSA, profile or template
+    conditioning, so only the protein branch checks for those.
+    """
+    binder, *rest = job["sequences"]
+    kind = next(iter(binder), None)
+    if (
+        kind not in ("protein", "dna", "rna")
+        or binder[kind].get("id") != "A"
+        or not rest
+    ):
+        raise ValueError(
+            "Expected a protein, DNA or RNA binder A followed by target components"
+        )
+    if kind in ("dna", "rna"):
+        if job.get("bondedAtomPairs"):
+            raise ValueError("Native cyclic/bonded generation qualification is pending")
+        strands = binder_strands(job)
+        if kind == "dna" and len(strands) != 2:
+            raise ValueError(
+                "A DNA binder is a duplex: chain A and a chain B dna partner strand"
+            )
+        if len(job["sequences"]) <= len(strands):
+            raise ValueError(
+                "A design needs at least one target component after the binder"
+            )
+        if len(strands) == 2 and len(strands[1]["sequence"]) != len(
+            binder["dna"]["sequence"]
+        ):
+            raise ValueError("The duplex strands differ in length")
+        return len(binder[kind]["sequence"])
+    protein = binder["protein"]
+    if any(protein.get(k) for k in ("pairedMsa", "templates", "modifications")):
+        raise ValueError(
+            "Binder conditioning updates during sequence design are not yet implemented"
+        )
+
+    rows = binder_self_msa_rows(protein)
+    if rows > 1:
+        raise ValueError(
+            f"Binder MSA updates during sequence design are not yet implemented; "
+            f"the binder carries {rows} alignment rows, and only a one-row self-MSA "
+            "can be refreshed"
+        )
+    if job.get("bondedAtomPairs"):
+        raise ValueError("Native cyclic/bonded generation qualification is pending")
+    return len(protein["sequence"])
+
+
+def with_target_template(job, cif_path, chain=None):
+    """The job, with `cif_path` attached as a template for the TARGET chain(s).
+
+    The featuriser has always read these (`cpp/featurise/job.h`, `EntityTemplate`); only
+    the flag was missing, so a target template had to be hand-written into the input JSON.
+
+    Unlike `with_binder_template`, this does NOT degrade silently. That one runs
+    automatically every cycle, where a missing structure should fall back to the plain
+    search; this one is requested explicitly, so a template that cannot be read is an
+    error rather than a quietly ignored argument.
+    """
+    import gemmi
+
+    structure = gemmi.read_structure(str(cif_path))
+    structure.setup_entities()
+    model = structure[0]
+    available = [c.name for c in model]
+    if not available:
+        raise ValueError(f"{cif_path} holds no chains")
+
+    binder = binder_strands(job)
+    binder_ids = {entry.get("id") for entry in binder}
+    targets = [
+        entity
+        for entity in job["sequences"]
+        if next(iter(entity)) == "protein"
+        and entity["protein"].get("id") not in binder_ids
+    ]
+    if chain is not None:
+        targets = [e for e in targets if e["protein"].get("id") == chain]
+        if not targets:
+            raise ValueError(f"No target protein chain {chain!r} in the job")
+    if not targets:
+        raise ValueError("The job has no target protein chain to template")
+
+    out = copy.deepcopy(job)
+    out_targets = [
+        entity
+        for entity in out["sequences"]
+        if next(iter(entity)) == "protein"
+        and entity["protein"].get("id") not in binder_ids
+        and (chain is None or entity["protein"].get("id") == chain)
+    ]
+    for entity in out_targets:
+        protein = entity["protein"]
+        name = protein["id"] if protein["id"] in available else available[0]
+        residues = len(model[name])
+        if not residues:
+            raise ValueError(f"{cif_path} chain {name} holds no residues")
+        span = min(residues, len(protein["sequence"]))
+        protein["templates"] = [
+            {
+                "mmcif": structure.make_mmcif_document().as_string(),
+                "queryIndices": list(range(span)),
+                "templateIndices": list(range(span)),
+            }
+        ]
+    return out
+
+
+def redesign_seed(mpnn_seed, binder_type, design_seed, index):
+    "The MPNN seed for one design, which on the antibody route must carry the variation."
+    if binder_type != "antibody":
+        return mpnn_seed
+    return mpnn_seed + index + 1000 * design_seed
+
+
+def cycle_model(args, cycle):
+    "Which model folds and scores this cycle."
+    rotation = getattr(args, "cycle_models", None)
+    if not rotation:
+        return args.model
+    return rotation[cycle % len(rotation)]
+
+
+def one_design(args, template, index, folders, mpnn, native_mpnn=None):
+    run = args.output / "campaign/0_design" / f"run_{index}"
+    run.mkdir(parents=True)
+    retention = getattr(args, "retention", "standard")
+    holo_folds, apo_folds = {}, {}
+    binder, binder_kind = binder_entity(template)
+    length = len(binder["sequence"])
+
+    given = getattr(args, "binder_seq", None)
+    sequence = percent_x(
+        minimum=length,
+        maximum=length,
+        percent=args.percent_x,
+        seed=args.seed,
+        design_index=index,
+        alphabet=binder_kind,
+        sequence=binder["sequence"] if given else None,
+    )
+    fixed = {}
+    if getattr(args, "binder_type", "protein") == "antibody":
+        sequence, fixed = antibody_mask(
+            binder["sequence"], args.cdr_positions, percent=args.cdr_percent_x
+        )
+    soft_input = None
+    hallucination_record = None
+    if getattr(args, "workflow", "percent_x") == "hallucination":
+        sequence, hallucination_record = hallucinate(
+            json.dumps(binder_job(template, sequence)).encode(),
+            run / "hallucination",
+            featurizer=args.featurizer,
+            gradient_binary=args.gradient_binary,
+            weights_root=args.weights_root,
+            model=args.model,
+            seed=args.seed + index * 1000,
+            steps=args.hallucination_steps,
+            learning_rate=args.hallucination_lr,
+            initialization=args.hallucination_initialization,
+            scale=2.0 if args.gumbel_scale is None else args.gumbel_scale,
+            optimizer=args.hallucination_optimizer,
+            retention=retention,
+            refresh_features_every=getattr(
+                args, "hallucination_refresh_features_every", None
+            ),
+            loss_weights={
+                k: v
+                for k, v in (
+                    ("w_intra", getattr(args, "hallucination_w_intra", None)),
+                    ("w_inter", getattr(args, "hallucination_w_inter", None)),
+                    ("w_helix", getattr(args, "hallucination_w_helix", None)),
+                )
+                if v is not None
+            },
+            w_apo=getattr(args, "hallucination_w_apo", None) or 0.0,
+            recipe={
+                **default_recipe(args.model),
+                "recycles": getattr(args, "hallucination_recycles", 0),
+                **(
+                    {"msa_rows": args.hallucination_msa_rows}
+                    if getattr(args, "hallucination_msa_rows", None)
+                    else {}
+                ),
+                **(
+                    {"msa_mode": args.hallucination_msa_mode}
+                    if getattr(args, "hallucination_msa_mode", None)
+                    else {}
+                ),
+                **(
+                    {"profile_mode": args.hallucination_profile_mode}
+                    if getattr(args, "hallucination_profile_mode", None)
+                    else {}
+                ),
+                **(
+                    {
+                        "tf32": args.hallucination_precision == "tf32",
+                        "bf16": args.hallucination_precision == "bf16",
+                    }
+                    if getattr(args, "hallucination_precision", None)
+                    else {}
+                ),
+            },
+            environment=mpnn.environment,
+            fixed_positions=fixed,
+        )
+    if getattr(args, "workflow", "percent_x") == "gumbel":
+        scale = args.gumbel_scale
+        if scale is None:
+            scale = 2.0 if len(template["sequences"]) > 1 else 1.0
+        design_mask = [i not in fixed for i in range(length)]
+        probabilities = gumbel_soft(
+            design_mask, scale=scale, seed=args.seed + index * 1000 + 1, omit="C"
+        )
+        soft_input = {"probabilities": probabilities.tolist(), "mask": design_mask}
+        write(
+            run / "gumbel_initialization.json",
+            {
+                "scale": scale,
+                "seed": args.seed + index * 1000 + 1,
+                "alphabet": "ARNDCQEGHILKMFPSTWYV",
+                "profile_mode": "soft",
+                "msa_mode": "legacy",
+                **soft_input,
+            },
+        )
+    if fixed:
+        write(
+            run / "sequence_constraints.json",
+            {
+                "binder_type": "antibody",
+                "cdr_positions": args.cdr_positions,
+                "fixed_identities": fixed,
+            },
+        )
+
+    if not isinstance(folders, dict):
+        folders = {args.model: folders}
+    folder = folders[args.model]
+    initial = score_fold(
+        folder,
+        template,
+        sequence,
+        run / "initial",
+        recycles=args.generation_recycles,
+        soft_input=soft_input,
+        retention=retention,
+    )
+    if retention == "debug":
+        shutil.copyfile(initial["cif"], run / f"benchmark_r{index}_c0.cif")
+    current = initial
+    record = {
+        "run_id": str(index),
+        "model": args.model,
+        "backend": "cuda",
+        "cycle_0_sequence": sequence,
+        "cycle_0_iptm": initial["iptm"],
+        "cycle_0_ipsae": initial["ipsae"],
+        "cycle_0_plddt": initial["plddt"],
+    }
+    if hallucination_record is not None:
+        record["hallucination_seconds"] = hallucination_record["seconds"]
+        record["hallucination_steps"] = args.hallucination_steps
+    cycles, accepted = [], []
+    best_score, best_sequence, best_cycle, best_preferred = -math.inf, None, -1, False
+
+    strands = binder_strands(template)
+    targets = template["sequences"][len(strands) :]
+
+    binder_chains = ",".join(s["id"] for s in strands)
+    has_protein_target = any("protein" in e for e in targets)
+    has_ligand = any("ligand" in e for e in targets)
+    model_type = mpnn_model_type(
+        targets,
+        getattr(args, "binder_type", "protein"),
+        getattr(args, "mpnn_model", "auto"),
+    )
+
+    temperature = getattr(args, "mpnn_temperature", 0.1)
+    mpnn_seed = redesign_seed(
+        getattr(args, "mpnn_seed", 111),
+        getattr(args, "binder_type", "protein"),
+        getattr(args, "seed", 0),
+        index,
+    )
+    omit_aa = getattr(args, "omit_aa", "C")
+    exclude_p = getattr(args, "exclude_p", True)
+    alanine_bias = getattr(args, "alanine_bias", "auto")
+    bias_start = getattr(args, "alanine_bias_start", -0.5)
+    bias_end = getattr(args, "alanine_bias_end", -0.1)
+    max_alanine = getattr(args, "max_alanine_percentage", 0.2)
+    high_iptm = getattr(args, "high_iptm_threshold", 0.8)
+    high_plddt = getattr(args, "high_plddt_threshold", 0.8)
+
+    rg_threshold = getattr(args, "binder_rg_threshold", None)
+    rg_threshold = 20.0 if rg_threshold is None else rg_threshold
+    rg_preferred = getattr(args, "binder_rg_preferred", None)
+    rg_preferred = 18.5 if rg_preferred is None else rg_preferred
+    apo_rmsd_threshold = getattr(args, "apo_rmsd_threshold", 2.5)
+    apo_plddt_threshold = getattr(args, "apo_plddt_threshold", 0.8)
+    homo_repeat_filter = not getattr(args, "no_homo_repeat_filter", False)
+    for cycle in range(args.cycles):
+        started = time.perf_counter()
+        directory = run / f"cycle-{cycle + 1:03d}"
+        directory.mkdir()
+
+        scoring_model = cycle_model(args, cycle)
+        folder = folders[scoring_model]
+
+        bias = ""
+        if alanine_bias == "on" or (
+            alanine_bias == "auto" and has_ligand and not has_protein_target
+        ):
+            fraction = cycle / (args.cycles - 1) if args.cycles > 1 else 0
+            bias = f"A:{bias_start - fraction * (bias_start - bias_end)}"
+        omit = ",".join(
+            [p for p in (omit_aa, "P" if cycle == 0 and exclude_p else "") if p]
+        )
+        if model_type == "na_mpnn":
+            sequences, mpnn_record = redesign_nucleic(
+                current["cif"],
+                directory / "mpnn",
+                python=args.mpnn_python,
+                entrypoint=args.nampnn_entrypoint,
+                kind=args.binder_type,
+                seed=mpnn_seed,
+                samples=args.mpnn_samples,
+                temperature=temperature,
+                environment=mpnn.environment,
+                retention=retention,
+                chains=binder_chains,
+                worker=mpnn,
+                native=native_mpnn,
+            )
+        else:
+            cycle_fixed = dict(fixed)
+            if (
+                getattr(args, "fix_interface", True)
+                and getattr(args, "workflow", "") == "hallucination"
+                and not getattr(args, "cdr_positions", None)
+            ):
+                cycle_fixed.update(
+                    interface_residues(
+                        current["cif"], cutoff=getattr(args, "interface_cutoff", 4.0)
+                    )
+                )
+            sequences, mpnn_record = redesign(
+                current["cif"],
+                directory / "mpnn",
+                python=args.mpnn_python,
+                entrypoint=args.mpnn_entrypoint,
+                model_type=model_type,
+                seed=mpnn_seed,
+                samples=args.mpnn_samples,
+                omit=omit,
+                temperature=temperature,
+                bias=bias,
+                worker=mpnn,
+                environment=mpnn.environment,
+                retention=retention,
+                fixed=cycle_fixed,
+                native_worker=native_mpnn,
+            )
+
+        search_job = template
+        if getattr(args, "cycle_template", False) and current and current.get("cif"):
+            search_job = with_binder_template(template, current["cif"])
+        folded = fold_candidates(
+            folder,
+            search_job,
+            sequences,
+            directory,
+            recycles=args.generation_recycles,
+            retention=retention,
+            cache=holo_folds,
+            workers=getattr(args, "fold_workers", 2),
+        )
+        candidates = []
+        for sample, sequence in enumerate(sequences):
+            candidate_dir = directory / f"candidate-{sample:03d}"
+            candidate = folded[sample]
+
+            candidate["homo_repeat"] = homo_repeat_filter and bool(
+                re.search(r"(.)\1{5}", sequence)
+            )
+
+            candidate["ala"] = (
+                sequence.count("A") / len(sequence) if binder_kind == "protein" else 0.0
+            )
+
+            candidate["binder_rg"] = (
+                binder_rg(candidate["cif"], sequence)["rg_angstrom"]
+                if binder_kind == "protein"
+                else float("nan")
+            )
+
+            rg_ok = (
+                not (candidate["binder_rg"] == candidate["binder_rg"])
+                or candidate["binder_rg"] <= rg_threshold
+            )
+            candidate["public_quality_passed"] = (
+                rg_ok
+                and candidate["ala"] <= max_alanine
+                and candidate["plddt"] > high_plddt
+                and candidate["iptm"] > high_iptm
+            )
+            candidate["apo_checked"] = False
+
+            apo_wanted = candidate["public_quality_passed"] or getattr(
+                args, "apo_select", False
+            )
+            if apo_wanted and args.apo_check and binder_kind == "protein":
+                apo_job = copy.deepcopy(template)
+                apo_job["sequences"] = apo_job["sequences"][
+                    : len(binder_strands(apo_job))
+                ]
+                apo = score_fold(
+                    folder,
+                    apo_job,
+                    sequence,
+                    candidate_dir / "apo",
+                    recycles=args.generation_recycles,
+                    retention=retention,
+                    cache=apo_folds,
+                )
+                rmsd = binder_apo_holo_rmsd(candidate["cif"], apo["cif"])
+                candidate.update(
+                    apo_checked=True, apo_rmsd=rmsd, apo_plddt=apo["plddt"]
+                )
+
+                candidate["public_quality_passed"] = (
+                    candidate["public_quality_passed"]
+                    and rmsd < apo_rmsd_threshold
+                    and apo["plddt"] > apo_plddt_threshold
+                )
+            write(candidate_dir / "metrics.json", candidate)
+            if retention == "debug":
+                shutil.copyfile(
+                    candidate["cif"],
+                    run / f"benchmark_r{index}_c{cycle + 1}_s{sample}.cif",
+                )
+            if candidate["public_quality_passed"]:
+                accepted.append(
+                    {
+                        "run_id": str(index),
+                        "cycle": cycle + 1,
+                        "mpnn_sample_idx": sample,
+                        "binder_seq": sequence,
+                        "binder_length": length,
+                        "structure_path": candidate["cif"],
+                        "iptm": candidate["iptm"],
+                        "ipsae": candidate["ipsae"],
+                        "ipsae_max": candidate.get("ipsae_max"),
+                        "ipsae_mean": candidate.get("ipsae_mean"),
+                        "binder_plddt": candidate["plddt"],
+                        "complex_plddt": candidate["plddt"],
+                        "apo_plddt": candidate.get("apo_plddt"),
+                        "apo_rmsd": candidate.get("apo_rmsd"),
+                        "ptm": candidate.get("ptm"),
+                        "ranking_score": candidate.get("ranking_score"),
+                        "mpnn_temperature": temperature,
+                        "mpnn_aa_bias": "" if model_type == "na_mpnn" else bias,
+                        "mpnn_model_type": model_type,
+                        "alanine_percentage": candidate["ala"],
+                        "selection_metric": "iptm",
+                        "apo_checked": candidate["apo_checked"],
+                    }
+                )
+            candidates.append(candidate)
+        eligible = [
+            c
+            for c in candidates
+            if binder_kind != "protein" or c["binder_rg"] <= rg_threshold
+        ]
+        low_ala = [c for c in eligible if c["ala"] <= max_alanine]
+        pool = low_ala or eligible
+
+        if getattr(args, "apo_select", False):
+            stable = [
+                c
+                for c in pool
+                if (c.get("apo_plddt") or 0) > apo_plddt_threshold
+                and c["iptm"] > high_iptm
+            ]
+            if stable:
+                selected = max(stable, key=lambda c: c["apo_plddt"])
+            else:
+                selected = choose_compact_candidate(
+                    pool, "iptm", high_iptm, require_rg=binder_kind == "protein"
+                )
+        else:
+            selected = choose_compact_candidate(
+                pool, "iptm", high_iptm, require_rg=binder_kind == "protein"
+            )
+        if selected is not None:
+            current = selected
+            for key in ("iptm", "ipsae", "plddt"):
+                record[f"cycle_{cycle + 1}_{key}"] = selected[key]
+            record[f"cycle_{cycle + 1}_sequence"] = selected["seq"]
+            preferred = selected["binder_rg"] < rg_preferred
+            improve = (preferred and not best_preferred) or (
+                preferred == best_preferred and selected["iptm"] > best_score
+            )
+            if (
+                selected["ala"] <= max_alanine
+                and selected["iptm"] > high_iptm
+                and improve
+            ):
+                best_score, best_sequence, best_cycle = (
+                    selected["iptm"],
+                    selected["seq"],
+                    cycle + 1,
+                )
+                best_preferred = preferred
+        cycles.append(
+            {
+                "cycle": cycle + 1,
+                "scoring_model": scoring_model,
+                "seconds": time.perf_counter() - started,
+                "mpnn_seconds": mpnn_record["seconds"],
+                "candidates": candidates,
+                "rg_rejected": len(candidates) - len(eligible),
+                "selected_sequence": None if selected is None else selected["seq"],
+            }
+        )
+        write(directory / "cycle.json", cycles[-1])
+    record.update(
+        best_score=best_score if best_sequence else None,
+        best_sequence=best_sequence,
+        best_cycle=best_cycle,
+        selection_metric="iptm",
+        complete=True,
+    )
+    return record, cycles, accepted
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_argument_group(
+        "target",
+        "Either a prepared job file, or the target spelled out on the command line",
+    )
+    source.add_argument("--input", type=Path)
+    source.add_argument(
+        "--target-seq",
+        "--protein_seqs",
+        action="append",
+        default=[],
+        metavar="SEQ[:SEQ]",
+        help="protein target chain; repeatable",
+    )
+    source.add_argument(
+        "--ligand-smiles",
+        "--ligand_smiles",
+        action="append",
+        default=[],
+        metavar="SMILES",
+        help="ligand target by SMILES; repeatable",
+    )
+    source.add_argument(
+        "--ligand-ccd",
+        "--ligand_ccd",
+        action="append",
+        default=[],
+        metavar="CCD",
+        help="ligand target by CCD code; repeatable",
+    )
+    source.add_argument(
+        "--nucleic-seq",
+        "--nucleic_seq",
+        action="append",
+        default=[],
+        metavar="SEQ",
+        help="DNA/RNA target chain; repeatable",
+    )
+    source.add_argument(
+        "--nucleic-type", "--nucleic_type", choices=("dna", "rna"), default="dna"
+    )
+    source.add_argument(
+        "--binder-length",
+        "--binder_length",
+        type=int,
+        help="length of the X-masked binder when no --binder-seq is given",
+    )
+    source.add_argument("--binder-seq", "--binder_seq", help="starting binder sequence")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--retention",
+        choices=("standard", "debug"),
+        default="standard",
+        help="Standard skips redundant artifacts; debug retains diagnostic copies",
+    )
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--backend", choices=("cuda",), default="cuda")
+    parser.add_argument(
+        "--workflow", choices=("percent_x", "gumbel", "hallucination"), required=True
+    )
+    parser.add_argument("--gpu", type=int, default=0)
+    parser.add_argument(
+        "--worker-startup", choices=("serial", "parallel"), default="parallel"
+    )
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--percent-x", type=int, default=70)
+    parser.add_argument(
+        "--binder-type",
+        "--binder_type",
+        choices=("protein", "antibody", "dna", "rna"),
+        default="protein",
+    )
+    parser.add_argument(
+        "--nampnn-entrypoint",
+        "--nampnn_entrypoint",
+        default=os.environ.get("PROTEINHUNTERS_NAMPNN_ENTRYPOINT"),
+        help="NAMPNN inference/run.py; required for a dna or rna binder",
+    )
+    parser.add_argument(
+        "--no-fix-interface",
+        dest="fix_interface",
+        action="store_false",
+        help="let MPNN redesign the binder interface too; by default a "
+        "hallucination run holds the contact residues at the fold's "
+        "identities (percent_x and gumbel are unaffected)",
+    )
+    parser.add_argument(
+        "--interface-cutoff",
+        type=float,
+        default=4.0,
+        help="angstroms, any-atom, for the fixed interface (BoltzDesign uses 4)",
+    )
+    parser.add_argument("--cdr-positions", "--cdr_positions")
+    parser.add_argument(
+        "--cdr-scheme",
+        "--cdr_scheme",
+        default="imgt",
+        help="numbering scheme for ANARCI auto-detection when "
+        "--cdr-positions is omitted (default imgt)",
+    )
+    parser.add_argument("--cdr-percent-x", "--cdr_percent_X", type=float, default=100)
+    parser.add_argument("--gumbel-scale", type=float)
+    parser.add_argument("--designs", type=int, default=2)
+    parser.add_argument("--cycles", type=int, default=8)
+
+    parser.add_argument("--mpnn-samples", type=int, default=8)
+    parser.add_argument("--generation-recycles", type=int, default=3)
+    parser.add_argument(
+        "--mpnn-model",
+        "--mpnn_model",
+        default="auto",
+        choices=("auto", "soluble_mpnn", "protein_mpnn", "ligand_mpnn", "abmpnn"),
+        help="MPNN checkpoint; auto selects the family for the target and binder",
+    )
+    parser.add_argument(
+        "--fold-workers",
+        type=int,
+        default=2,
+        help="Concurrent fold submissions per cycle; does not change results",
+    )
+
+    gate = parser.add_mutually_exclusive_group()
+    gate.add_argument(
+        "--apo-check",
+        dest="apo_check",
+        action="store_true",
+        default=True,
+        help="apply the apo-stability gate (default)",
+    )
+    gate.add_argument(
+        "--no-apo-check",
+        dest="apo_check",
+        action="store_false",
+        help="skip the apo-stability gate",
+    )
+    parser.add_argument(
+        "--binary", default=os.environ.get("PROTEINHUNTERS_CUDA_BINARY")
+    )
+    parser.add_argument(
+        "--weights-root", default=os.environ.get("PROTEINHUNTERS_CUDA_WEIGHTS_ROOT")
+    )
+    parser.add_argument("--mpnn-python", default=os.environ.get("MPNN_PYTHON"))
+    parser.add_argument(
+        "--mpnn-entrypoint", default=os.environ.get("PROTEINHUNTERS_MPNN_ENTRYPOINT")
+    )
+    parser.add_argument(
+        "--gradient-binary", default=os.environ.get("PROTEINHUNTERS_GRADIENT_BINARY")
+    )
+    parser.add_argument(
+        "--featurizer", default=os.environ.get("PROTEINHUNTERS_FEATURIZER")
+    )
+    parser.add_argument(
+        "--hallucination-w-intra",
+        type=float,
+        default=None,
+        help="weight on LONG-RANGE intra-binder contacts (default 0.5 against "
+        "the interface term 1.0); raises pressure toward a binder that "
+        "folds on its own, which apo pLDDT measures",
+    )
+    parser.add_argument(
+        "--hallucination-w-inter",
+        type=float,
+        default=None,
+        help="weight on binder-target contacts (default 1.0)",
+    )
+    parser.add_argument(
+        "--hallucination-w-apo",
+        type=float,
+        default=None,
+        help="weight on a SECOND forward pass over the binder WITHOUT its "
+        "target, so the objective sees whether it folds alone. 0 (the "
+        "default) is the behaviour of every run before 2026-11-19; the "
+        "intra-binder contact proxy saturates well below the apo gate",
+    )
+    parser.add_argument(
+        "--hallucination-w-helix",
+        type=float,
+        default=None,
+        help="helix term (default -0.15)",
+    )
+    parser.add_argument(
+        "--exact",
+        action="store_true",
+        help="score every fold in fp32; both predictors otherwise default to "
+        "FAST mixed precision (af3.cu:96, ef2.cu:443), so the cycle "
+        "scores that drive acceptance are mixed-precision by default",
+    )
+    parser.add_argument("--hallucination-steps", type=int, default=125)
+    parser.add_argument("--hallucination-lr", type=float, default=0.2)
+    parser.add_argument(
+        "--hallucination-optimizer", choices=("sgd", "adam"), default="sgd"
+    )
+    parser.add_argument(
+        "--hallucination-msa-mode",
+        choices=("legacy", "detached", "boltzdesign", "query_only", "query_grad"),
+        default=None,
+        help="design-search MSA mode; query_only runs with no "
+        "MSA beyond the query row (templates still apply)",
+    )
+    parser.add_argument(
+        "--hallucination-profile-mode",
+        choices=("frozen", "position", "mean", "detached_position", "zero"),
+        default=None,
+        help="must be 'mean' only with the boltzdesign MSA",
+    )
+    parser.add_argument(
+        "--hallucination-msa-rows",
+        type=int,
+        default=None,
+        help="MSA rows the design search reads (recipe default 1024). "
+        "Prediction caps at 1024, so the scorer never sees more.",
+    )
+    parser.add_argument(
+        "--hallucination-recycles",
+        type=int,
+        default=0,
+        help="extra trunk passes in the design search; only the last is "
+        "differentiated, so >0 gives a truncated gradient",
+    )
+    parser.add_argument(
+        "--hallucination-precision",
+        choices=("fp32", "tf32", "bf16"),
+        default=None,
+        help="design-search gradient precision; default fp32 for ESMFold2, "
+        "bf16 for AF3-family models",
+    )
+    parser.add_argument(
+        "--hallucination-refresh-features-every",
+        type=int,
+        default=None,
+        help="native feature refresh interval; default 1 for ESMFold2, "
+        "0 otherwise. Zero freezes features. Each refresh restarts "
+        "the CUDA gradient worker and recomputes detached LM features.",
+    )
+    parser.add_argument(
+        "--hallucination-initialization",
+        choices=("gumbel_softmax", "gaussian_softmax", "uniform", "random_onehot"),
+        default="gumbel_softmax",
+    )
+
+    design = parser.add_argument_group(
+        "sequence design",
+        "Redesign and acceptance settings",
+    )
+    design.add_argument(
+        "--mpnn-temperature",
+        "--temperature",
+        type=float,
+        default=0.1,
+        help="MPNN sampling temperature",
+    )
+    design.add_argument(
+        "--mpnn-seed",
+        "--mpnn_seed",
+        type=int,
+        default=111,
+        help="MPNN sampling seed, fixed across cycles and designs",
+    )
+    design.add_argument(
+        "--omit-AA",
+        "--omit_AA",
+        dest="omit_aa",
+        default="C",
+        metavar="AA",
+        help="residues MPNN may not emit, comma separated",
+    )
+    proline = design.add_mutually_exclusive_group()
+    proline.add_argument(
+        "--exclude-P",
+        "--exclude_P",
+        dest="exclude_p",
+        action="store_true",
+        default=True,
+        help="also omit proline in the first redesign cycle (default)",
+    )
+    proline.add_argument(
+        "--no-exclude-P",
+        "--no_exclude_P",
+        dest="exclude_p",
+        action="store_false",
+        help="leave proline available in the first redesign cycle",
+    )
+    design.add_argument(
+        "--alanine-bias",
+        "--alanine_bias",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="alanine bias ramp: auto applies it to a ligand target with "
+        "no protein chain, as the reference does (default)",
+    )
+    design.add_argument(
+        "--alanine-bias-start",
+        "--alanine_bias_start",
+        type=float,
+        default=-0.5,
+        help="bias at the first cycle",
+    )
+    design.add_argument(
+        "--alanine-bias-end",
+        "--alanine_bias_end",
+        type=float,
+        default=-0.1,
+        help="bias at the last cycle; the ramp is linear",
+    )
+    design.add_argument(
+        "--max-alanine-percentage",
+        "--max_alanine_percentage",
+        type=float,
+        default=0.2,
+        help="reject a candidate above this alanine fraction",
+    )
+    design.add_argument(
+        "--high-iptm-threshold",
+        "--high_iptm_threshold",
+        type=float,
+        default=0.8,
+        help="ipTM a candidate must exceed to be accepted",
+    )
+    design.add_argument(
+        "--high-plddt-threshold",
+        "--high_plddt_threshold",
+        type=float,
+        default=0.8,
+        help="complex pLDDT a candidate must exceed",
+    )
+    design.add_argument(
+        "--apo-rmsd-threshold",
+        "--apo_rmsd_threshold",
+        type=float,
+        default=2.5,
+        help="apo/holo binder RMSD (A) the gate requires",
+    )
+    design.add_argument(
+        "--apo-plddt-threshold",
+        "--apo_plddt_threshold",
+        type=float,
+        default=0.8,
+        help="minimum apo pLDDT required by the stability gate",
+    )
+    design.add_argument(
+        "--mpnn-native",
+        "--mpnn_native",
+        default=DEFAULT_CF_MPNN,
+        help="path to resident cf-mpnn; automatically used when its executable "
+        "and startup checkpoint blob are available",
+    )
+    design.add_argument(
+        "--no-mpnn-native",
+        "--no_mpnn_native",
+        dest="mpnn_native",
+        action="store_const",
+        const=None,
+        help="redesign through the Python MPNN entrypoint instead",
+    )
+    design.add_argument(
+        "--mpnn-native-weights",
+        "--mpnn_native_weights",
+        default=None,
+        help="cf-mpnn weight blob (default: beside the binary)",
+    )
+    design.add_argument(
+        "--cycle-models",
+        "--cycle_models",
+        default=None,
+        help="rotate the SCORING model across redesign cycles, e.g. "
+        '"esmfold2,esmfold2_fast". The search model (--model) is '
+        "unchanged. Each distinct model holds its own resident "
+        "weights, so a long rotation costs GPU memory",
+    )
+    design.add_argument(
+        "--apo-select",
+        "--apo_select",
+        action="store_true",
+        default=False,
+        help="fold EVERY candidate apo and prefer the apo-stable one when "
+        "choosing a cycle winner, instead of ranking on ipTM alone and "
+        "applying the apo gate last",
+    )
+    design.add_argument(
+        "--target-template",
+        "--target_template",
+        type=Path,
+        help="mmCIF to attach as a template for the TARGET chain(s). The "
+        "featuriser has always read target templates; this exposes "
+        "them without hand-editing the input JSON. Not the binder - "
+        "see --cycle-template for that.",
+    )
+    design.add_argument(
+        "--target-template-chain",
+        "--target_template_chain",
+        help="restrict --target-template to one target chain id; "
+        "default is every target protein chain",
+    )
+    design.add_argument(
+        "--cycle-template",
+        action="store_true",
+        help="feed each cycle's selected structure back as a template for "
+        "the binder chain in the next cycle's folds. A search aid "
+        "only: the independent assessor always folds blind.",
+    )
+    design.add_argument(
+        "--binder-rg-threshold",
+        "--binder_rg_threshold",
+        type=float,
+        default=20.0,
+        help="binder radius of gyration (A) the gate allows; "
+        "NOT an upstream criterion - pass inf for the "
+        "reference gate, which has no design-time Rg term",
+    )
+    design.add_argument(
+        "--binder-rg-preferred",
+        "--binder_rg_preferred",
+        type=float,
+        default=18.5,
+        help="Rg (A) below which a candidate is preferred when choosing between cycles",
+    )
+    design.add_argument(
+        "--no-homo-repeat-filter",
+        "--no_homo_repeat_filter",
+        dest="no_homo_repeat_filter",
+        action="store_true",
+        help="do not mark samples with 6+ identical consecutive residues; "
+        "this workflow records the mark but never discards a sample",
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.workflow == "hallucination":
+        if (
+            args.model not in GRADIENT_MODELS
+            or not args.featurizer
+            or not args.gradient_binary
+        ):
+            parser.error(
+                f"Hallucination needs --featurizer, --gradient-binary and a model with "
+                f"verified gradients: {', '.join(sorted(GRADIENT_MODELS))}"
+            )
+        if (
+            args.hallucination_steps < 0
+            or not math.isfinite(args.hallucination_lr)
+            or args.hallucination_lr <= 0
+        ):
+            parser.error("Invalid hallucination steps or learning rate")
+    if args.workflow == "gumbel" and args.model not in SOFT_MODELS:
+        parser.error(
+            "Native Gumbel integration is unavailable for this model; supported: "
+            + ", ".join(sorted(SOFT_MODELS))
+        )
+    if args.gumbel_scale is not None and (
+        not math.isfinite(args.gumbel_scale) or args.gumbel_scale <= 0
+    ):
+        parser.error("Gumbel scale must be positive and finite")
+    if not all(
+        (args.binary, args.weights_root, args.mpnn_python, args.mpnn_entrypoint)
+    ):
+        parser.error("Specify native binary/weights and MPNN interpreter/entrypoint")
+    if (
+        min(args.designs, args.cycles, args.mpnn_samples) < 1
+        or min(args.seed, args.gpu, args.generation_recycles) < 0
+    ):
+        parser.error("Invalid count, budget or seed")
+    if not 0 <= args.percent_x <= 100:
+        parser.error("Percent-X must be between 0 and 100")
+    if args.cycle_models:
+        from proteinhunters.model_catalog import MODELS
+
+        args.cycle_models = [
+            m.strip() for m in args.cycle_models.split(",") if m.strip()
+        ]
+        unknown = [m for m in args.cycle_models if m not in MODELS]
+        if unknown:
+            parser.error("unknown --cycle-models: " + ", ".join(unknown))
+    if not math.isfinite(args.mpnn_temperature) or args.mpnn_temperature <= 0:
+        parser.error("MPNN temperature must be positive and finite")
+    if args.mpnn_seed < 0:
+        parser.error("MPNN seed must be non-negative")
+    if not all(
+        0 <= value <= 1
+        for value in (
+            args.max_alanine_percentage,
+            args.high_iptm_threshold,
+            args.high_plddt_threshold,
+            args.apo_plddt_threshold,
+        )
+    ):
+        parser.error("Alanine and quality thresholds are fractions between 0 and 1")
+    if not math.isfinite(args.apo_rmsd_threshold) or args.apo_rmsd_threshold <= 0:
+        parser.error("The apo RMSD threshold must be a positive distance in angstroms")
+    if not all(
+        math.isfinite(value)
+        for value in (args.alanine_bias_start, args.alanine_bias_end)
+    ):
+        parser.error("The alanine bias endpoints must be finite")
+
+    requested_length = args.binder_length
+    if args.binder_type in ("dna", "rna"):
+        if not args.nampnn_entrypoint:
+            parser.error("A dna or rna binder needs --nampnn-entrypoint")
+
+        if args.binder_length in (None, 0):
+            args.binder_length = 25
+    spelled = any(
+        [args.target_seq, args.ligand_smiles, args.ligand_ccd, args.nucleic_seq]
+    )
+    if bool(args.input) == spelled:
+        parser.error(
+            "Give either --input or a target spelled out with --target-seq/--ligand-*/--nucleic-seq"
+        )
+    if args.input:
+        if requested_length is not None and args.binder_seq:
+            parser.error("Give at most one of --binder-length and --binder-seq")
+        template = json.loads(args.input.read_text())
+        if requested_length is not None or args.binder_seq:
+            try:
+                resize_binder(
+                    template, length=requested_length, sequence=args.binder_seq
+                )
+            except (ValueError, IndexError, KeyError) as error:
+                parser.error(f"Cannot resize the binder of {args.input}: {error}")
+    else:
+        if bool(args.binder_length) == bool(args.binder_seq):
+            parser.error(
+                "A spelled-out target needs exactly one of --binder-length or --binder-seq"
+            )
+        try:
+            template = build_job(
+                binder_length=args.binder_length,
+                binder_sequence=args.binder_seq,
+                targets=args.target_seq,
+                ligand_smiles=args.ligand_smiles,
+                binder_kind=args.binder_type
+                if args.binder_type in ("dna", "rna")
+                else "protein",
+                ligand_ccd=args.ligand_ccd,
+                seed=args.seed,
+                nucleic=[(args.nucleic_type, s) for s in args.nucleic_seq],
+            )
+        except ValueError as error:
+            parser.error(str(error))
+    if args.target_template:
+        try:
+            template = with_target_template(
+                template, args.target_template, args.target_template_chain
+            )
+        except Exception as error:
+            parser.error(
+                f"Cannot apply --target-template {args.target_template}: {error}"
+            )
+    validate_input(template)
+    if args.binder_type == "antibody":
+        if not args.cdr_positions:
+            detected, info = detect_cdr_positions(
+                template["sequences"][0]["protein"]["sequence"], scheme=args.cdr_scheme
+            )
+            if not detected:
+                parser.error(
+                    f"Antibody generation requires explicit --cdr-positions ({info})"
+                )
+            args.cdr_positions = detected
+            print(
+                f"[generate] ANARCI {args.cdr_scheme}: --cdr-positions {detected} "
+                f"({info.get('chain_type')}, {info.get('species')})",
+                flush=True,
+            )
+        _, fixed = antibody_mask(
+            template["sequences"][0]["protein"]["sequence"],
+            args.cdr_positions,
+            percent=args.cdr_percent_x,
+        )
+        if len(fixed) == len(template["sequences"][0]["protein"]["sequence"]):
+            parser.error("At least one antibody residue must be designable")
+    elif args.cdr_positions:
+        parser.error("--cdr-positions requires --binder-type antibody")
+    import subprocess
+
+    gpu = subprocess.check_output(
+        [
+            "nvidia-smi",
+            "-i",
+            str(args.gpu),
+            "--query-gpu=uuid",
+            "--format=csv,noheader",
+        ],
+        text=True,
+    ).strip()
+    if not gpu.startswith("GPU-") or "\n" in gpu:
+        parser.error("Expected one physical GPU")
+    environment = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
+    args.output.mkdir(parents=True, exist_ok=False)
+    (args.output / "campaign").mkdir()
+    write(args.output / "configuration.json", vars(args))
+
+    write(args.output / "input.json", template)
+
+    targets = template["sequences"][len(binder_strands(template)) :]
+    target_hash = hashlib.sha256(
+        json.dumps(targets, sort_keys=True).encode()
+    ).hexdigest()
+    rows, cycles, accepted = [], [], []
+    attempted = 0
+    started = time.perf_counter()
+    timing = {"startup_policy": args.worker_startup, "design_seconds": []}
+    folders, folder = {}, None
+    try:
+        setup_started = time.perf_counter()
+
+        wanted = [args.model] + list(getattr(args, "cycle_models", None) or [])
+        folders = {}
+        for name in dict.fromkeys(wanted):
+            binary = args.binary
+            if (name in COMPANIONS) != (args.model in COMPANIONS):
+                binary = str(
+                    Path(args.binary).with_name(
+                        "cf-ef2" if name in COMPANIONS else "cf-af3"
+                    )
+                )
+            folders[name] = NativeSession(
+                binary,
+                args.weights_root,
+                name,
+                environment=environment,
+                exact=args.exact,
+            )
+        folder = folders[args.model]
+
+        redesigner = (
+            args.nampnn_entrypoint
+            if args.binder_type in ("dna", "rna")
+            else args.mpnn_entrypoint
+        )
+        mpnn = MpnnSession(args.mpnn_python, redesigner, environment=environment)
+
+        native_mpnn = None
+        if getattr(args, "mpnn_native", None) and Path(args.mpnn_native).is_file():
+            native_weights = Path(
+                args.mpnn_native_weights
+                or Path(args.mpnn_native).parent / "mpnn/weights"
+            )
+            startup_blob = (
+                native_weights
+                if native_weights.suffix == ".bin"
+                else native_weights / MpnnNativeSession.STARTUP_BLOB
+            )
+            if startup_blob.is_file():
+                native_mpnn = MpnnNativeSession(
+                    args.mpnn_native, native_weights, environment=environment
+                )
+                native_mpnn.start()
+                timing["mpnn_native_startup_seconds"] = native_mpnn.startup_seconds
+            elif args.mpnn_native_weights:
+                raise FileNotFoundError(
+                    f"Missing native MPNN startup weights: {startup_blob}"
+                )
+            else:
+                timing["mpnn_native_unavailable"] = (
+                    "No converted startup checkpoint; using resident Torch MPNN"
+                )
+        timing["identity_and_construction_seconds"] = (
+            time.perf_counter() - setup_started
+        )
+        with started_workers(
+            folder, mpnn, timing, parallel=args.worker_startup == "parallel"
+        ):
+            for index in range(args.designs):
+                attempted += 1
+                design_started = time.perf_counter()
+                record, detail, archive = one_design(
+                    args, template, index, folders, mpnn, native_mpnn=native_mpnn
+                )
+                timing["design_seconds"].append(time.perf_counter() - design_started)
+                rows.append(record)
+                cycles.extend(detail)
+                accepted.extend(archive)
+                write(args.output / "progress.json", rows)
+    except Exception:
+        write(args.output / "failure.json", {"error": traceback.format_exc()})
+        raise
+    finally:
+        for name, session in folders.items():
+            if session is not folder:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+        complete = len(rows) == args.designs and all(row["complete"] for row in rows)
+        write(
+            args.output / "summary.json",
+            {
+                "workflow": args.workflow,
+                "model": args.model,
+                "designs": rows,
+                "attempted_initializations": attempted,
+                "requested_designs": args.designs,
+                "all_complete": complete,
+                "accepted": len(accepted),
+                "unique_accepted_sequences": len({r["binder_seq"] for r in accepted}),
+                "target_components_unchanged_sha256": target_hash,
+                "elapsed_seconds": time.perf_counter() - started,
+                "production_enabled": False,
+            },
+        )
+
+        if accepted:
+            try:
+                export_designs(args.output, template, accepted, target_hash, args.model)
+            except Exception:
+                write(
+                    args.output / "export_failure.json",
+                    {"error": traceback.format_exc()},
+                )
+        for filename, records, columns in [
+            ("summary_all_runs.csv", rows, None),
+            ("high_quality_designs.csv", accepted, MAIN_COLUMNS),
+        ]:
+            if records:
+                write_csv(args.output / "campaign" / filename, records, columns)
+        write(
+            args.output / "campaign/performance.json",
+            {
+                "cycles_detail": cycles,
+                "backend": "cuda",
+                "archived": len(accepted),
+                "designs": args.designs,
+                "worker_timing": timing,
+            },
+        )
+
+
+if __name__ == "__main__":
+    main()

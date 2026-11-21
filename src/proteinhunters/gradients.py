@@ -1,0 +1,540 @@
+"""Native Boltz2 gradient worker protocol; no model framework imports.
+
+Currently a development interface: explicit MSA/profile modes, fixed-prefix MSA rows,
+zero recycles. It must not silently substitute for other hallucination recipes.
+"""
+
+import hashlib
+import json
+import math
+import os
+import select
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+
+from proteinhunters.native import sha256
+
+GRADIENT_MODELS = {
+    "boltz2": "boltz2",
+    "alphafold3": "af3",
+    "openbind0": "openbind0",
+    "opendde": "opendde",
+    "intellifold2": "intellifold2",
+    "protenix2": "protenix2",
+    "rosettafold3": "rosettafold3",
+    "mol1": "mol1",
+    "chai1": "chai1",
+    "esmfold2": "esmfold2",
+    "esmfold2_fast": "esmfold2_fast",
+}
+
+AF3_BREAKS = (2.3125, 21.6875)
+
+SUMMED_FEATURE = frozenset({"boltz2"})
+
+REDUCED_PRECISION_UNVERIFIED = frozenset()
+DESIGN_BREAKS = {"rosettafold3": (2.0, 22.0)}
+DESIGN_BINS = {
+    "alphafold3": 64,
+    "boltz2": 64,
+    "openbind0": 64,
+    "opendde": 96,
+    "intellifold2": 64,
+    "protenix2": 64,
+    "rosettafold3": 65,
+    "mol1": 64,
+    "chai1": 64,
+    "esmfold2": 64,
+    "esmfold2_fast": 64,
+}
+
+EF2_FEATURE = frozenset({"esmfold2", "esmfold2_fast"})
+
+WEIGHT_FILES = {
+    "esmfold2": "esmfold2.bin.zst",
+    "esmfold2_fast": "esmfold2_fast.bin.zst",
+}
+
+
+def design_bin_centers(model, bins=None):
+    """Bin centres for `model`'s design distogram, or None where it needs none.
+
+    Only a concatenated-target-feature model takes explicit centres; a summed-feature
+    model such as boltz2 derives them natively. The native convention
+    (af3/src/trunk.cuh) is `bins - 1` breaks spanning the first and last, with the two
+    open-ended bins extended one step before taking midpoints.
+    """
+    import numpy as np
+
+    if model in SUMMED_FEATURE:
+        return None
+    if model not in DESIGN_BINS:
+        raise ValueError(
+            "No design distogram geometry recorded for model: " + str(model)
+        )
+    count = DESIGN_BINS[model] if bins is None else bins
+    edges = np.linspace(*DESIGN_BREAKS.get(model, AF3_BREAKS), count - 1)
+    step = edges[1] - edges[0]
+    full = np.r_[edges[0] - step, edges, edges[-1] + step]
+    return (full[1:] + full[:-1]) / 2
+
+
+COMPOSED_FEATURE = frozenset({"chai1"})
+
+CONCATENATED_FEATURE = (
+    frozenset(GRADIENT_MODELS) - SUMMED_FEATURE - COMPOSED_FEATURE - EF2_FEATURE
+)
+
+EMPTY_TEMPLATE_RESTYPES = frozenset({0, 21})
+
+PADDED_TEMPLATE_FIELDS = frozenset(
+    {"repeat", "aatype", "featuresK", "featuresIdx", "featuresVal"}
+)
+
+REAL_TEMPLATE_FIELDS = frozenset(
+    {
+        "distogramBin",
+        "distogramBins",
+        "pseudoBetaMask2d",
+        "unitVector",
+        "backboneMask2d",
+    }
+)
+
+
+class GradientSession:
+    def __init__(
+        self,
+        binary,
+        bundle,
+        features,
+        output,
+        *,
+        tokens,
+        environment=None,
+        timeout=600,
+        cuda_graph=True,
+        msa_mode="detached",
+        profile_mode="frozen",
+        model="boltz2",
+        bin_centers=None,
+        linear_weights=None,
+        diagnose_no_templates=False,
+        diagnose_no_template_stack=False,
+        tf32=False,
+        bf16=False,
+        recycles=0,
+        esm_bundle=None,
+    ):
+        if model not in GRADIENT_MODELS:
+            raise ValueError(
+                "Sequence-gradient model integration unavailable: " + str(model)
+            )
+
+        ef2 = model in EF2_FEATURE
+        if ef2 and esm_bundle is None:
+            raise ValueError("ESMFold2 needs its ESM-C tower bundle (esm_bundle)")
+        self.model = model
+
+        self.diagnose_no_templates = bool(diagnose_no_templates)
+        self.diagnose_no_template_stack = bool(diagnose_no_template_stack)
+
+        self.tf32, self.bf16 = bool(tf32), bool(bf16)
+
+        if int(recycles) < 0:
+            raise ValueError("recycles must be non-negative")
+        self.recycles = int(recycles)
+
+        self.esm_bundle = None if esm_bundle is None else Path(esm_bundle).resolve()
+        self.linear_weights = (
+            None if linear_weights is None else Path(linear_weights).resolve()
+        )
+        if self.linear_weights is not None and not self.linear_weights.is_file():
+            raise ValueError(
+                "Missing design linear weights: " + str(self.linear_weights)
+            )
+        self.bin_centers = None
+        if bin_centers is not None:
+            centers = np.asarray(bin_centers, dtype=np.float64)
+            if (
+                centers.ndim != 1
+                or centers.size < 2
+                or not np.isfinite(centers).all()
+                or np.any(np.diff(centers) <= 0)
+            ):
+                raise ValueError(
+                    "Expected finite increasing design bin centers; the worker "
+                    "checks the count against the model's distogram head"
+                )
+            self.bin_centers = centers.copy()
+        if model == "alphafold3" and self.bin_centers is None:
+            raise ValueError("AF3 requires explicit design bin centers")
+        if type(tokens) is not int or tokens < 1:
+            raise ValueError("Positive token count required")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Positive finite timeout required")
+        self.msa_modes = {
+            "legacy": 0,
+            "detached": 1,
+            "boltzdesign": 2,
+            "query_only": 3,
+            "query_grad": 4,
+        }
+        self.profile_modes = {
+            "frozen": 0,
+            "position_grad": 1,
+            "mean": 2,
+            "position": 3,
+            "zero": 4,
+        }
+        if msa_mode not in self.msa_modes or profile_mode not in self.profile_modes:
+            raise ValueError("Unknown native design conditioning mode")
+
+        if profile_mode == "mean" and msa_mode != "boltzdesign":
+            raise ValueError(
+                "Profile mode 'mean' requires MSA mode 'boltzdesign'; paired "
+                f"with {msa_mode!r} the gradient is wrong by about 1e-1"
+            )
+        self.msa_mode, self.profile_mode = msa_mode, profile_mode
+        self.n, self.timeout = tokens, timeout
+        self.binary, self.bundle, self.features = (
+            Path(p).resolve() for p in (binary, bundle, features)
+        )
+        self.output = Path(output).resolve()
+        self.environment = dict(os.environ if environment is None else environment)
+        self.cuda_graph = cuda_graph
+        self.process = None
+        self.closed = False
+        inputs = [self.features / "model.idx", self.features / "model.bin"]
+
+        weight_name = os.environ.get("PH_WEIGHT_FILE") or WEIGHT_FILES.get(
+            model, GRADIENT_MODELS[model] + ".int8.bin.zst"
+        )
+        weights = [self.bundle / weight_name]
+        raw = self.bundle / (weight_name + ".raw")
+        if raw.is_dir():
+            weights += sorted(p for p in raw.rglob("*") if p.is_file())
+        for path in [self.binary, *inputs, *weights]:
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f"Missing or empty native input: {path}")
+        metadata = {}
+        for line in inputs[0].read_text().splitlines():
+            fields = line.split()
+            if fields and fields[0] == "m":
+                if len(fields) != 3 or fields[1] in metadata:
+                    raise ValueError("Malformed or duplicate native metadata")
+                metadata[fields[1]] = float(fields[2])
+
+        token_key = "meta/tokens" if ef2 else "batch.tokens"
+        depth_keys = ("meta/msa_depth",) if ef2 else ("batch.numMsa", "batch.sequences")
+        if metadata.get(token_key) != tokens:
+            raise ValueError("Gradient prototype requires matching tokens")
+        for key in depth_keys:
+            value = metadata.get(key, 0)
+            if (
+                not math.isfinite(value)
+                or not 1 <= value <= 2147483647
+                or value != int(value)
+            ):
+                raise ValueError("Positive integral MSA depth and pool size required")
+        self.msa_rows = int(min(metadata[key] for key in depth_keys))
+        active_templates = (
+            []
+            if ef2
+            else [
+                k[: -len("repeat")]
+                for k, v in metadata.items()
+                if k.startswith("template.") and k.endswith(".repeat") and v != 0
+            ]
+        )
+        if active_templates:
+            if model in SUMMED_FEATURE:
+                raise ValueError(
+                    "Template gradients are not supported for a "
+                    f"summed-target-feature model ({model})"
+                )
+            from proteinhunters.design_features import FeatureArchive
+
+            archive = FeatureArchive(self.features)
+            names = [
+                line.split()[1]
+                for line in inputs[0].read_text().splitlines()
+                if line.strip()
+            ]
+            for prefix in active_templates:
+                carried = {
+                    name[len(prefix) :] for name in names if name.startswith(prefix)
+                }
+
+                if (
+                    metadata.get("template.featureWidth")
+                    and "featuresIdx" not in carried
+                ):
+                    raise ValueError(
+                        "A fused template slot must carry its sparse features"
+                    )
+
+                supplied = "distogramBin" in carried
+                if supplied and not REAL_TEMPLATE_FIELDS <= carried:
+                    raise ValueError(
+                        "A supplied template slot must carry its whole geometry; this one "
+                        f"is missing {sorted(REAL_TEMPLATE_FIELDS - carried)}"
+                    )
+                allowed = PADDED_TEMPLATE_FIELDS | (
+                    REAL_TEMPLATE_FIELDS if supplied else frozenset()
+                )
+                if not carried <= allowed:
+                    raise ValueError(
+                        "Unsupported template slot contents; this slot carries "
+                        f"{sorted(carried - allowed)}"
+                    )
+
+                if "aatype" in carried and not supplied:
+                    empty = set(
+                        np.unique(
+                            archive.tensor(prefix + "aatype", "i", tokens)
+                        ).tolist()
+                    )
+                    if len(empty) != 1 or not empty <= EMPTY_TEMPLATE_RESTYPES:
+                        raise ValueError(
+                            "Only an empty template slot is supported; its aatype must be one "
+                            f"repeated restype in {sorted(EMPTY_TEMPLATE_RESTYPES)}, got "
+                            f"{sorted(empty)[:4]}"
+                        )
+        self.provenance = {
+            "model": model,
+            "design_bin_centers": None
+            if self.bin_centers is None
+            else self.bin_centers.tolist(),
+            "binary_sha256": sha256(self.binary),
+            "input_sha256": hashlib.sha256(
+                b"".join(p.read_bytes() for p in inputs)
+            ).hexdigest(),
+            "weight_hashes": {
+                str(p.relative_to(self.bundle)): sha256(p) for p in weights
+            },
+            "scope": model
+            + ", fixed-prefix MSA, "
+            + (
+                "%d design recycle(s), full backprop through every pass" % self.recycles
+                if self.recycles
+                else "zero recycles"
+            ),
+            "msa_requested_rows": int(metadata[depth_keys[0]]),
+            "msa_pool_rows": int(metadata[depth_keys[-1]]),
+            "msa_rows": self.msa_rows,
+            "msa_mode": msa_mode,
+            "profile_mode": profile_mode,
+            "esm_bundle": None if self.esm_bundle is None else str(self.esm_bundle),
+            "tf32": self.tf32,
+            "bf16": self.bf16,
+            "cuda_graph": bool(cuda_graph),
+            "cuda_visible_devices": self.environment.get("CUDA_VISIBLE_DEVICES"),
+            "evaluations": [],
+        }
+
+    def _transfer(self, size=None, payload=None):
+        deadline = time.monotonic() + self.timeout
+        data = bytearray()
+        view = memoryview(payload) if payload is not None else None
+        while len(view) if view is not None else len(data) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Gradient worker protocol timeout")
+            if view is not None:
+                _, ready, _ = select.select([], [self.process.stdin], [], remaining)
+                if not ready:
+                    raise TimeoutError("Gradient worker input timeout")
+                try:
+                    count = os.write(self.process.stdin.fileno(), view)
+                except BlockingIOError:
+                    continue
+                if not count:
+                    raise RuntimeError("Gradient worker closed input")
+                view = view[count:]
+            else:
+                ready, _, _ = select.select([self.process.stdout], [], [], remaining)
+                if not ready:
+                    raise TimeoutError("Gradient worker response timeout")
+                try:
+                    chunk = os.read(self.process.stdout.fileno(), size - len(data))
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    raise RuntimeError(
+                        "Incomplete gradient worker response; see worker.log"
+                    )
+                data.extend(chunk)
+        return bytes(data)
+
+    def start(self):
+        if self.closed:
+            raise RuntimeError("Gradient session is closed")
+        if self.process is not None:
+            if self.process.poll() is not None:
+                raise RuntimeError("Gradient worker exited")
+            return self
+        self.output.mkdir(parents=True, exist_ok=False)
+        self.log = (self.output / "worker.log").open("wb")
+        family = GRADIENT_MODELS[self.model]
+        command = [
+            str(self.binary),
+            "--family=" + family,
+            "--bundle=" + str(self.bundle),
+            "--input=" + str(self.features),
+            "--design-msa=" + self.msa_mode,
+            "--design-profile=" + self.profile_mode,
+        ]
+        if self.bin_centers is not None:
+            centers_path = self.output / "design-bin-centers.txt"
+            centers_path.write_text(
+                "\n".join(format(v, ".17g") for v in self.bin_centers) + "\n"
+            )
+            command.append("--design-bin-centers=" + str(centers_path))
+        if self.linear_weights is not None:
+            command.append("--design-linear-weights=" + str(self.linear_weights))
+        if self.diagnose_no_templates:
+            command.append("--diagnose-no-templates")
+        if self.diagnose_no_template_stack:
+            command.append("--diagnose-no-template-stack")
+        if self.esm_bundle is not None:
+            command.append("--esm-bundle=" + str(self.esm_bundle))
+        if self.recycles or self.model in EF2_FEATURE:
+            command.append("--recycles=%d" % self.recycles)
+        if self.tf32:
+            command.append("--tf32")
+        if self.bf16:
+            command.append("--bf16")
+        if self.cuda_graph:
+            command.append("--cuda-graph")
+        started = time.perf_counter()
+        try:
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self.log,
+                env=self.environment,
+                bufsize=0,
+            )
+            os.set_blocking(self.process.stdin.fileno(), False)
+            os.set_blocking(self.process.stdout.fileno(), False)
+            if struct.unpack("<2I", self._transfer(size=8)) != (0x50484355, 3):
+                raise ValueError(
+                    "Gradient worker protocol version mismatch; rebuild backend"
+                )
+            if struct.unpack("<4I", self._transfer(size=16)) != (
+                self.n,
+                self.msa_modes[self.msa_mode],
+                self.profile_modes[self.profile_mode],
+                self.msa_rows,
+            ):
+                raise ValueError("Gradient worker protocol/token-count mismatch")
+            self.provenance["load_seconds"] = time.perf_counter() - started
+            self.provenance["status"] = "ready"
+        except BaseException as error:
+            self.provenance.update(status="failed", error=str(error))
+            self.close()
+            raise
+        return self
+
+    def evaluate(
+        self,
+        pseudo,
+        *,
+        w_inter=1.0,
+        w_intra=0.5,
+        w_helix=-0.15,
+        cutoff_inter=21.0,
+        cutoff_intra=14.0,
+        topk_inter=2,
+        topk_intra=4,
+        per_pos=True,
+        gradient=True,
+    ):
+        x = np.asarray(pseudo, dtype="<f4")
+        coefficients = [w_inter, w_intra, w_helix, cutoff_inter, cutoff_intra]
+        if x.shape != (self.n, 20) or not np.isfinite(x).all():
+            raise ValueError("Expected finite tokens-by-20 pseudo sequence")
+        if not all(math.isfinite(v) for v in coefficients):
+            raise ValueError("Nonfinite loss coefficient")
+        if any(type(v) is not int or v < 1 for v in (topk_inter, topk_intra)):
+            raise ValueError("Contact counts must be positive integers")
+        if not all(1.5 < c <= 27 for c in (cutoff_inter, cutoff_intra)):
+            raise ValueError("Cutoff outside native contact bins")
+        if type(per_pos) is not bool or type(gradient) is not bool:
+            raise ValueError("Gradient and per-position flags must be boolean")
+        self.start()
+        started = time.perf_counter()
+        try:
+            payload = (
+                struct.pack(
+                    "<I5f3i",
+                    1 if gradient else 2,
+                    *coefficients,
+                    topk_inter,
+                    topk_intra,
+                    int(per_pos),
+                )
+                + x.tobytes()
+            )
+            self._transfer(payload=payload)
+            loss = struct.unpack("<f", self._transfer(size=4))[0]
+            derivative = (
+                np.frombuffer(self._transfer(size=self.n * 80), "<f4")
+                .reshape(self.n, 20)
+                .copy()
+                if gradient
+                else None
+            )
+            if not math.isfinite(loss) or (
+                gradient and not np.isfinite(derivative).all()
+            ):
+                raise FloatingPointError("Nonfinite native objective/gradient")
+            self.provenance["evaluations"].append(
+                {
+                    "seconds": time.perf_counter() - started,
+                    "gradient": gradient,
+                    "loss": loss,
+                    "coefficients": coefficients,
+                    "topk_inter": topk_inter,
+                    "topk_intra": topk_intra,
+                    "per_pos": per_pos,
+                    "pseudo_sha256": hashlib.sha256(x.tobytes()).hexdigest(),
+                }
+            )
+            return loss, derivative
+        except BaseException as error:
+            self.provenance.update(status="failed", error=str(error))
+            self.close()
+            raise
+
+    def close(self):
+        self.closed = True
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            for stream in (self.process.stdin, self.process.stdout):
+                stream.close()
+        if hasattr(self, "log"):
+            self.log.close()
+            if self.provenance.get("status") != "failed":
+                self.provenance["status"] = "closed"
+            (self.output / "gradient.json").write_text(
+                json.dumps(self.provenance, indent=2) + "\n"
+            )
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.close()
