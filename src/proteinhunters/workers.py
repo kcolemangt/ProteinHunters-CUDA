@@ -6,7 +6,9 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def started_workers(folder, mpnn, timing, *, parallel=False):
+def started_workers(
+    folder, mpnn, timing, *, parallel=False, start_mpnn=True, native_mpnn=None
+):
     def start(worker, key):
         before = time.perf_counter()
         try:
@@ -17,28 +19,33 @@ def started_workers(folder, mpnn, timing, *, parallel=False):
     before = time.perf_counter()
     body_error = None
     try:
-        if parallel:
+        workers = [(folder, "native")]
+        if start_mpnn:
+            workers.append((mpnn, "mpnn"))
+        else:
+            timing["mpnn_startup_seconds"] = 0.0
+        timing["mpnn_startup_policy"] = "eager" if start_mpnn else "deferred"
+        if parallel and len(workers) > 1:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [
-                    pool.submit(start, worker, key)
-                    for worker, key in ((folder, "native"), (mpnn, "mpnn"))
-                ]
+                futures = [pool.submit(start, worker, key) for worker, key in workers]
 
                 for future in futures:
                     future.result()
         else:
-            start(folder, "native")
-            start(mpnn, "mpnn")
+            for worker, key in workers:
+                start(worker, key)
         timing["startup_wall_seconds"] = time.perf_counter() - before
-        try:
-            yield folder, mpnn
-        except BaseException as error:
-            body_error = error
-            raise
+        yield folder, mpnn
+    except BaseException as error:
+        body_error = error
+        raise
     finally:
         timing.setdefault("startup_wall_seconds", time.perf_counter() - before)
         cleanup_errors = []
-        for worker, key in ((mpnn, "mpnn"), (folder, "native")):
+        cleanup = [(mpnn, "mpnn"), (folder, "native")]
+        if native_mpnn is not None:
+            cleanup.append((native_mpnn, "mpnn_native"))
+        for worker, key in cleanup:
             before_close = time.perf_counter()
             try:
                 worker.close()

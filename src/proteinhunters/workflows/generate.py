@@ -30,7 +30,7 @@ from proteinhunters.mpnn import MpnnSession
 from proteinhunters.mpnn_native import MpnnNativeSession
 from proteinhunters.native import NativeSession
 from proteinhunters.nucleic_redesign import redesign_nucleic, reverse_complement
-from proteinhunters.redesign import interface_residues, redesign
+from proteinhunters.redesign import CHECKPOINTS, interface_residues, redesign
 from proteinhunters.workers import started_workers
 from proteinhunters.workflows.predict import publish_fold
 
@@ -1518,8 +1518,21 @@ def main(argv=None):
                 native_mpnn = MpnnNativeSession(
                     args.mpnn_native, native_weights, environment=environment
                 )
-                native_mpnn.start()
-                timing["mpnn_native_startup_seconds"] = native_mpnn.startup_seconds
+                selected = mpnn_model_type(targets, args.binder_type, args.mpnn_model)
+                supported = (
+                    native_mpnn.supports("na_mpnn")
+                    if selected == "na_mpnn"
+                    else native_mpnn.supports(*CHECKPOINTS[selected])
+                )
+                if supported:
+                    native_mpnn.start()
+                    timing["mpnn_native_startup_seconds"] = native_mpnn.startup_seconds
+                else:
+                    native_mpnn.close()
+                    native_mpnn = None
+                    timing["mpnn_native_unavailable"] = (
+                        f"No native checkpoint for {selected}; using resident Torch MPNN"
+                    )
             elif args.mpnn_native_weights:
                 raise FileNotFoundError(
                     f"Missing native MPNN startup weights: {startup_blob}"
@@ -1532,7 +1545,12 @@ def main(argv=None):
             time.perf_counter() - setup_started
         )
         with started_workers(
-            folder, mpnn, timing, parallel=args.worker_startup == "parallel"
+            folder,
+            mpnn,
+            timing,
+            parallel=args.worker_startup == "parallel",
+            start_mpnn=native_mpnn is None,
+            native_mpnn=native_mpnn,
         ):
             for index in range(args.designs):
                 attempted += 1

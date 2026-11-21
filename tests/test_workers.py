@@ -37,6 +37,43 @@ def test_parallel_start_failure_reaps_successful_worker():
     assert first.closed and second.closed and second.started
 
 
+@pytest.mark.parametrize("parallel", [False, True])
+def test_native_redesign_does_not_start_the_unused_torch_worker(parallel):
+    folder, torch, native, timing = Worker(), Worker(), Worker(), {}
+    native.start()
+    with started_workers(
+        folder, torch, timing, parallel=parallel, start_mpnn=False, native_mpnn=native
+    ):
+        assert folder.started and native.started
+        assert not torch.started
+    assert folder.closed and torch.closed and native.closed
+    assert timing["mpnn_startup_seconds"] == 0
+    assert timing["mpnn_startup_policy"] == "deferred"
+    assert timing["mpnn_native_shutdown_seconds"] >= 0
+
+
+def test_deferred_torch_worker_can_start_for_a_late_fallback():
+    folder, torch, native = Worker(), Worker(), Worker()
+    with started_workers(folder, torch, {}, start_mpnn=False, native_mpnn=native):
+        assert not torch.started
+        torch.start()
+        assert torch.started
+    assert folder.closed and torch.closed and native.closed
+
+
+def test_startup_error_is_preserved_when_cleanup_also_fails():
+    class Broken(Worker):
+        def close(self):
+            self.closed = True
+            raise OSError("cleanup failure")
+
+    folder, torch, native = Broken(True), Worker(), Worker()
+    with pytest.raises(RuntimeError, match="startup failure"):
+        with started_workers(folder, torch, {}, native_mpnn=native):
+            pytest.fail("startup failure must not reach the design")
+    assert folder.closed and torch.closed and native.closed
+
+
 def test_shutdown_failure_still_reaps_other_worker():
     first, second = Worker(), Worker()
 
