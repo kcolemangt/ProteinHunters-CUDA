@@ -133,6 +133,7 @@ def hallucinate(
         "loss_weights": dict(loss_weights or {}),
         "w_apo": float(w_apo),
         "feature_refreshes": [],
+        "feature_refresh_skips": [],
         "language_model_gradient": False,
         "feature_refresh_policy": "native re-featurization and CUDA worker restart",
         "loss_comparison_conditioning": "last prepared feature batch",
@@ -204,6 +205,7 @@ def hallucinate(
                 )
                 full_job = json.loads(raw)
                 source_job = full_job if refresh_features_every else None
+                prepared_sequence = full_job["sequences"][0]["protein"]["sequence"]
 
                 apo_worker = apo_mask = None
 
@@ -264,7 +266,7 @@ def hallucinate(
                 previous_refresh = [None]
 
                 def refresh(step, hard_sequence):
-                    nonlocal worker, apo_worker
+                    nonlocal worker, apo_worker, prepared_sequence
                     if (
                         not refresh_features_every
                         or step == 0
@@ -272,6 +274,11 @@ def hallucinate(
                             step % refresh_features_every != 0 and step != hard_boundary
                         )
                     ):
+                        return
+                    if hard_sequence == prepared_sequence:
+                        record["feature_refresh_skips"].append(
+                            {"before_step": step, "reason": "unchanged_sequence"}
+                        )
                         return
                     refresh_started = time.perf_counter()
                     worker.close()
@@ -301,6 +308,7 @@ def hallucinate(
                     if w_apo:
                         apo_worker.close()
                         apo_worker, _ = start_apo(hard_sequence, directory / "apo")
+                    prepared_sequence = hard_sequence
 
                     if retention == "standard" and previous_refresh[0] is not None:
                         for dead in (

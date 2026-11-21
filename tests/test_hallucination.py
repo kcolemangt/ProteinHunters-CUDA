@@ -123,9 +123,7 @@ def test_a_language_model_tower_must_be_supplied_not_skipped(tmp_path):
         )
 
 
-@pytest.mark.parametrize(
-    "interval,expected", [(None, [1, 2, 3, 4]), (0, []), (99, [4])]
-)
+@pytest.mark.parametrize("interval,expected", [(None, [1]), (0, []), (99, [4])])
 def test_ef2_refreshes_current_sequence_and_preserves_target(
     tmp_path, monkeypatch, interval, expected
 ):
@@ -202,6 +200,13 @@ def test_ef2_refreshes_current_sequence_and_preserves_target(
     assert all(session.closed for session in sessions)
     assert record["language_model_gradient"] is False
     assert sum(session.calls for session in sessions) == 7
+    if interval is None:
+        assert len(sessions) == 2
+        assert [entry["before_step"] for entry in record["feature_refresh_skips"]] == [
+            2,
+            3,
+            4,
+        ]
 
 
 @pytest.mark.parametrize("interval", [-1, 1.5, True])
