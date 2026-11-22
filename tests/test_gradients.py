@@ -329,15 +329,7 @@ def test_the_hallucination_pairing_is_not_refused():
 
 
 def test_the_template_query_layernorm_does_not_alias_its_input():
-    """LnSave keeps a POINTER to the LayerNorm's input, and design_server calls
-    templateForward with one buffer as both the query input and the accumulation target,
-    so the outLin write would corrupt the values the backward needs. Cloning the query
-    input is what took intellifold2, protenix2 and rosettafold3 from 5.2e-5, 6.3e-5 and
-    2.2e-3 to 1.8e-7, 4.3e-7 and 8.4e-7, and improved alphafold3 33x and opendde 15x.
-
-    The native unit test cannot catch a regression here: grad/test_af3tmpl.cu always
-    passes separate pair and out buffers, never the aliased shape the worker uses.
-    """
+    """Preserve the query input for backward when template output aliases it."""
     native = (
         Path(__file__).resolve().parents[1] / "native/colabfold-cuda/grad/af3tmpl.cuh"
     )
