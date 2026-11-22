@@ -41,5 +41,9 @@ Convert locally obtained checkpoints with the native source's
 `mpnn/convert_weights.py`; use checkpoint-specific blob names. The default route
 uses the resident Torch worker. No weights are bundled in either repository.
 
+Use `--designs 10` in one generation command to share predictor and MPNN startup
+across ten designs. Separate commands start new workers. Hallucination loads a
+gradient worker per design; compatible ESMFold2 feature updates retain its weights.
+
 Treat accepted designs as computational candidates requiring independent validation.
 Failed attempts and rejected designs remain part of the reported campaign denominator.
