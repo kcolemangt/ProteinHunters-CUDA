@@ -13,8 +13,8 @@ VENV=${PH_VENV:-$ROOT/.venv}
 "$VENV/bin/python" -m pip install "$ROOT[test]"
 "$VENV/bin/python" "$ROOT/tools/prepare_native.py" --fetch
 if [ "$MODE" = build ]; then
-    : "${PH_CXX:?Set PH_CXX to a CUDA-compatible C++ compiler; see docs/building.md}"
-    : "${CUDA_HOME:?Set CUDA_HOME to the CUDA toolkit; see docs/building.md}"
+    : "${PH_CXX:?Set PH_CXX to a CUDA-compatible C++ compiler; see docs/configuration.md}"
+    : "${CUDA_HOME:?Set CUDA_HOME to the CUDA toolkit; see docs/configuration.md}"
     PATH="$VENV/bin:$PATH" sh "$ROOT/tools/build_native.sh"
     PATH="$VENV/bin:$PATH" sh "$ROOT/tools/build_gradients.sh"
 fi

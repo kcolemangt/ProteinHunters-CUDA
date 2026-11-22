@@ -88,6 +88,35 @@ different supported model with its own weights and `--role independent`.
 The CLI checks the exported sequence and target identities before refolding.
 See [usage](docs/usage.md) for constraints, model selection, and output retention.
 
+## Measured speed
+
+One A100 80GB PCIe (driver 555.52.04, CUDA 12.8), a 94-residue binder with a
+117-residue target, bucket 256, 200 diffusion steps, one sample, mixed precision.
+Startup is the one-time resident-worker cost, including weight load, and is shared
+by every design in the same command. Fold and apo are means over three repeats
+after a warm-up design, measured by `proteinhunters-predict` and recorded in each
+`metrics.json` under `stage_seconds`.
+
+| Model | Startup (s) | Fold, 3 recycles (s) | Fold, 10 recycles (s) | Apo, 10 recycles (s) |
+|---|---|---|---|---|
+| `boltz2` | 2.3 | 0.94 | 1.37 | 0.74 |
+| `alphafold3` | 1.7 | 0.82 | 1.19 | 0.70 |
+| `rosettafold3` | 1.8 | 0.85 | 1.21 | 0.67 |
+| `protenix2` | 1.2 | 1.15 | 2.00 | 0.88 |
+| `openbind0` | 1.3 | 0.87 | 1.21 | 0.68 |
+| `chai1` | 4.8 | 0.90 | 1.71 | 0.73 |
+| `intellifold2` | 1.9 | 2.01 | 4.37 | 1.33 |
+| `opendde` | 1.5 | 1.86 | 3.36 | 1.13 |
+| `mol1` | 1.5 | 1.61 | 3.21 | 1.08 |
+| `esmfold2` | 8.9 | 0.82 | 1.29 | 0.66 |
+| `esmfold2_fast` | 9.4 | 0.71 | 0.93 | 0.57 |
+
+These are execution timings on one machine and one input size, not a scientific
+benchmark; they say nothing about prediction accuracy. Timings scale with sequence
+length, bucket, recycles, and diffusion steps. Reproduce them on your own hardware
+by passing several `--design` directories to one `proteinhunters-predict` command
+and reading `stage_seconds` from the per-design `metrics.json`.
+
 ## Check an installation
 
 ```sh

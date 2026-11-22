@@ -3,7 +3,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SOURCE="$ROOT/native/colabfold-cuda"
-# The complete native fork is committed; historical patches are not reapplied.
+# The native source is used exactly as pinned in upstream.json; nothing is patched here.
 python3 "$ROOT/tools/prepare_native.py"
 : "${PH_CXX:?Set PH_CXX to a CUDA-compatible C++ compiler}"
 : "${CUDA_HOME:?Set CUDA_HOME to the CUDA toolkit directory}"

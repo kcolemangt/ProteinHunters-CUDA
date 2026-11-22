@@ -1,4 +1,9 @@
-"""Download exact structure-model weights and verify their published SHA-256."""
+"""Download exact structure-model weights and verify their published SHA-256.
+
+Run this with the project environment active, for example
+`.venv/bin/python tools/fetch_weights.py --model boltz2 --weights-root ./weights`,
+so that the `proteinhunters` package is importable.
+"""
 
 import argparse
 import hashlib
@@ -32,7 +37,15 @@ def fetch(root, native, remote, revision, *, marker=True):
     )
     with urllib.request.urlopen(api, timeout=60) as response:
         files = json.load(response)
-    item = next(entry for entry in files if entry["path"] == remote)
+    item = next((entry for entry in files if entry["path"] == remote), None)
+    if item is None:
+        raise ValueError(
+            "No file named "
+            + remote
+            + " at revision "
+            + revision
+            + "; the published layout may have changed"
+        )
     expected = item.get("lfs", {}).get("oid")
     if not expected:
         raise ValueError("No published SHA-256 for " + remote)
