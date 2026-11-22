@@ -41,6 +41,17 @@ Convert locally obtained checkpoints with the native source's
 `mpnn/convert_weights.py`; use checkpoint-specific blob names. The default route
 uses the resident Torch worker. No weights are bundled in either repository.
 
+To enable native ProteinMPNN and SolubleMPNN after setup, convert their checkpoints:
+
+```sh
+mkdir -p native/colabfold-cuda/mpnn/weights
+for checkpoint in proteinmpnn_v_48_020 solublempnn_v_48_020; do
+  .venv-mpnn/bin/python native/colabfold-cuda/mpnn/convert_weights.py \
+    "native/LigandMPNN/model_params/$checkpoint.pt" \
+    "native/colabfold-cuda/mpnn/weights/$checkpoint.bin"
+done
+```
+
 Use `--designs 10` in one generation command to share predictor and MPNN startup
 across ten designs. Separate commands start new workers. Hallucination loads a
 gradient worker per design; compatible ESMFold2 feature updates retain its weights.
