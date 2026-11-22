@@ -124,8 +124,9 @@ def test_a_language_model_tower_must_be_supplied_not_skipped(tmp_path):
 
 
 @pytest.mark.parametrize("interval,expected", [(None, [1]), (0, []), (99, [4])])
+@pytest.mark.parametrize("resident", [False, True, "restart"])
 def test_ef2_refreshes_current_sequence_and_preserves_target(
-    tmp_path, monkeypatch, interval, expected
+    tmp_path, monkeypatch, interval, expected, resident
 ):
     from proteinhunters import model_catalog
     from proteinhunters.design_features import FeatureArchive
@@ -152,6 +153,8 @@ def test_ef2_refreshes_current_sequence_and_preserves_target(
         return output, {"native_fixture": True}
 
     class Session:
+        supports_feature_refresh = bool(resident)
+
         def __init__(self, *args, **kwargs):
             assert kwargs["bf16"] and kwargs["msa_mode"] == "detached"
             self.closed = False
@@ -166,6 +169,10 @@ def test_ef2_refreshes_current_sequence_and_preserves_target(
 
         def close(self):
             self.closed = True
+
+        def refresh_features(self, features):
+            assert not self.closed
+            return resident is True
 
         def evaluate(self, pseudo, gradient=True):
             assert not self.closed
@@ -201,7 +208,10 @@ def test_ef2_refreshes_current_sequence_and_preserves_target(
     assert record["language_model_gradient"] is False
     assert sum(session.calls for session in sessions) == 7
     if interval is None:
-        assert len(sessions) == 2
+        assert len(sessions) == (1 if resident is True else 2)
+        assert record["feature_refreshes"][0]["worker_policy"] == (
+            "resident" if resident is True else "restart"
+        )
         assert [entry["before_step"] for entry in record["feature_refresh_skips"]] == [
             2,
             3,

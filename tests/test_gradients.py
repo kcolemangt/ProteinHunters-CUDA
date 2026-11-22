@@ -352,3 +352,89 @@ def test_the_template_query_layernorm_does_not_alias_its_input():
     assert source.index("const real* qin") < source.index("lnForward(m.qln"), (
         "the clone must precede the query LayerNorm"
     )
+
+
+def refresh_worker(tmp_path, response=1):
+    from proteinhunters.design_features import FeatureArchive
+
+    session = worker(tmp_path)
+    session.model = "esmfold2"
+    archive = FeatureArchive.__new__(FeatureArchive)
+    archive.entries = {
+        "meta/tokens": ("m", 2),
+        "design_mask": ("i", np.array([1, 0], dtype="<i4")),
+        "target_mask": ("i", np.array([0, 1], dtype="<i4")),
+    }
+    # FeatureArchive.write requires a new directory.
+    import shutil
+
+    shutil.rmtree(session.features)
+    archive.write(session.features)
+    updated = tmp_path / "updated features"
+    archive.write(updated)
+    session.binary.write_text(
+        f"#!{sys.executable}\n"
+        + """
+import sys,struct
+inp=sys.stdin.buffer;out=sys.stdout.buffer
+out.write(struct.pack('<6I',0x50484355,4,2,1,0,1));out.flush()
+while True:
+ header=inp.read(4)
+ if not header:break
+ command=struct.unpack('<I',header)[0]
+ if command==3:
+  length=struct.unpack('<I',inp.read(4))[0]
+  path=inp.read(length)
+  assert len(path)==length and path.endswith(b'updated features')
+  out.write(struct.pack('<I',RESPONSE));out.flush();continue
+ assert len(inp.read(32))==32 and len(inp.read(160))==160
+ out.write(struct.pack('<f',1.25))
+ if command==1:out.write(struct.pack('<40f',*([2.]*40)))
+ out.flush()
+""".replace("RESPONSE", str(response))
+    )
+    return session, updated
+
+
+@pytest.mark.parametrize("response", [0, 1])
+def test_resident_refresh_keeps_worker_alive_and_records_batch(tmp_path, response):
+    session, updated = refresh_worker(tmp_path, response)
+    with session:
+        pid = session.process.pid
+        original = session.features
+        assert session.supports_feature_refresh
+        assert session.refresh_features(updated) is bool(response)
+        assert session.features == (updated if response else original)
+        assert session.process.pid == pid
+        assert session.evaluate(np.ones((2, 20)), gradient=False) == (1.25, None)
+        assert session.provenance["feature_updates"][0]["status"] == (
+            "updated" if response else "restart_required"
+        )
+    assert session.process.poll() is not None
+
+
+def test_invalid_refresh_response_retires_worker(tmp_path):
+    session, updated = refresh_worker(tmp_path, 7)
+    with session, pytest.raises(ValueError, match="refresh response"):
+        session.refresh_features(updated)
+    assert session.closed and session.provenance["status"] == "failed"
+
+
+def test_refresh_rejects_changed_design_mask_before_transfer(tmp_path):
+    from proteinhunters.design_features import FeatureArchive
+
+    session, updated = refresh_worker(tmp_path)
+    archive = FeatureArchive(updated)
+    archive.entries["design_mask"] = ("i", np.array([0, 1], dtype="<i4"))
+    updated = tmp_path / "changed masks"
+    archive.write(updated)
+    with session, pytest.raises(ValueError, match="design or target mask"):
+        session.refresh_features(updated)
+    assert "feature_updates" not in session.provenance
+
+
+def test_old_worker_requests_restart_for_feature_updates(tmp_path):
+    session = worker(tmp_path)
+    with session:
+        assert not session.supports_feature_refresh
+        assert session.refresh_features(tmp_path / "not needed") is False

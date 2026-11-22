@@ -209,6 +209,7 @@ class GradientSession:
         self.cuda_graph = cuda_graph
         self.process = None
         self.closed = False
+        self.protocol_version = None
         inputs = [self.features / "model.idx", self.features / "model.bin"]
 
         weight_name = os.environ.get("PH_WEIGHT_FILE") or WEIGHT_FILES.get(
@@ -423,10 +424,17 @@ class GradientSession:
             )
             os.set_blocking(self.process.stdin.fileno(), False)
             os.set_blocking(self.process.stdout.fileno(), False)
-            if struct.unpack("<2I", self._transfer(size=8)) != (0x50484355, 3):
+            magic, version = struct.unpack("<2I", self._transfer(size=8))
+            if (
+                magic != 0x50484355
+                or version not in (3, 4)
+                or (version == 4 and self.model not in EF2_FEATURE)
+            ):
                 raise ValueError(
                     "Gradient worker protocol version mismatch; rebuild backend"
                 )
+            self.protocol_version = version
+            self.provenance["protocol_version"] = version
             if struct.unpack("<4I", self._transfer(size=16)) != (
                 self.n,
                 self.msa_modes[self.msa_mode],
@@ -441,6 +449,58 @@ class GradientSession:
             self.close()
             raise
         return self
+
+    @property
+    def supports_feature_refresh(self):
+        return self.protocol_version == 4 and not self.closed
+
+    def refresh_features(self, features):
+        """Replace a compatible feature batch while retaining model weights.
+
+        False requests a fresh worker for an older protocol or changed tensor layout.
+        A protocol error closes the worker rather than leaving a partially used batch.
+        """
+        if not self.supports_feature_refresh:
+            return False
+        from proteinhunters.design_features import FeatureArchive
+
+        features = Path(features).resolve()
+        archive = FeatureArchive(features)
+        previous = FeatureArchive(self.features)
+        if archive.metadata("meta/tokens") != self.n:
+            raise ValueError("Feature refresh changed token count")
+        for key in ("design_mask", "target_mask"):
+            if not np.array_equal(
+                archive.tensor(key, "i", self.n), previous.tensor(key, "i", self.n)
+            ):
+                raise ValueError("Feature refresh changed design or target mask")
+        encoded = os.fsencode(features)
+        if not 0 < len(encoded) <= 1 << 20 or b"\0" in encoded:
+            raise ValueError("Invalid feature path")
+        digest = hashlib.sha256(
+            (features / "model.idx").read_bytes()
+            + (features / "model.bin").read_bytes()
+        ).hexdigest()
+        started = time.perf_counter()
+        try:
+            self._transfer(payload=struct.pack("<2I", 3, len(encoded)) + encoded)
+            status = struct.unpack("<I", self._transfer(size=4))[0]
+            if status not in (0, 1):
+                raise ValueError("Invalid feature refresh response")
+            self.provenance.setdefault("feature_updates", []).append(
+                {
+                    "input_sha256": digest,
+                    "seconds": time.perf_counter() - started,
+                    "status": "updated" if status else "restart_required",
+                }
+            )
+            if status:
+                self.features = features
+            return bool(status)
+        except BaseException as error:
+            self.provenance.update(status="failed", error=str(error))
+            self.close()
+            raise
 
     def evaluate(
         self,

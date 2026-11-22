@@ -135,7 +135,7 @@ def hallucinate(
         "feature_refreshes": [],
         "feature_refresh_skips": [],
         "language_model_gradient": False,
-        "feature_refresh_policy": "native re-featurization and CUDA worker restart",
+        "feature_refresh_policy": "native re-featurization; resident update when supported",
         "loss_comparison_conditioning": "last prepared feature batch",
         "fixed_positions": dict(fixed_positions or {}),
     }
@@ -281,7 +281,9 @@ def hallucinate(
                         )
                         return
                     refresh_started = time.perf_counter()
-                    worker.close()
+                    resident = getattr(worker, "supports_feature_refresh", False)
+                    if not resident:
+                        worker.close()
                     refreshed_job = copy.deepcopy(source_job)
                     refreshed_job["sequences"][0]["protein"]["sequence"] = hard_sequence
                     directory = output / "refresh" / f"step-{step:04d}"
@@ -304,7 +306,12 @@ def hallucinate(
                         raise ValueError(
                             "Feature refresh changed token layout or design mask"
                         )
-                    worker = start_worker(updated, directory / "gradient")
+                    worker_policy = "resident"
+                    if not resident or not worker.refresh_features(updated):
+                        if resident:
+                            worker.close()
+                        worker = start_worker(updated, directory / "gradient")
+                        worker_policy = "restart"
                     if w_apo:
                         apo_worker.close()
                         apo_worker, _ = start_apo(hard_sequence, directory / "apo")
@@ -321,6 +328,7 @@ def hallucinate(
                         {
                             "before_step": step,
                             "sequence": hard_sequence,
+                            "worker_policy": worker_policy,
                             "seconds": time.perf_counter() - refresh_started,
                             "preparation": updated_record,
                         }
