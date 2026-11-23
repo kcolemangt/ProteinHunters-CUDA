@@ -114,3 +114,20 @@ same way regardless of the host, and
 The suite also assumes POSIX: several tests write stub workers with a `#!` line
 and `chmod(0o755)` them, and the package drives Linux CUDA binaries. Windows is
 not a target, so it is not a missing row either.
+
+## Attack the guards, not just the code
+
+Three of the guards in `tests/test_flake_guards.py` were broken when first
+written, and each was found by injecting the defect it claimed to catch rather
+than by reading it:
+
+- the short-timeout guard allowlisted its two legitimate cases **by line
+  number**, so editing anything above them broke it;
+- the byte-order guard matched only `dtype=` and `struct.*` call sites, so it
+  missed `astype("i4")` and the else branch of a conditional dtype;
+- the process-state guard parametrised over `sys.path` but examined only
+  assignments, so `sys.path.append('/x')` passed it.
+
+A guard that has not been attacked is not known to work. When adding one, plant
+the thing it is supposed to catch, watch it fail, then restore - and prefer a
+rule that matches on grammar over one that matches on position.

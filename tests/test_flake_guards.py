@@ -97,28 +97,49 @@ def test_process_wide_state_is_only_touched_through_monkeypatch(target):
     monkeypatch undoes its changes at teardown; a bare assignment does not, and
     the result is a suite whose verdict depends on the order it ran in.
     """
-    head = target.split(".")[0]
-    attr = target.split(".")[1]
+    head, attr = target.split(".")
+
+    def names_the_target(node):
+        """True for `sys.path`, `sys.path[...]` and the like."""
+        base = node.value if isinstance(node, ast.Subscript) else node
+        return (
+            isinstance(base, ast.Attribute)
+            and base.attr == attr
+            and isinstance(base.value, ast.Name)
+            and base.value.id == head
+        )
+
+    # sys.path is mutated by method call, not assignment: an earlier version of
+    # this guard only examined Assign and AugAssign, so sys.path.append('/x')
+    # passed it. The parametrisation claimed a coverage the body did not have.
+    mutators = {"append", "insert", "extend", "remove", "pop", "clear", "update"}
     offenders = []
     for path, tree in _modules():
         lines = path.read_text().splitlines()
+
+        def report(node, path=path, lines=lines):
+            offenders.append(
+                f"{path.name}:{node.lineno} {lines[node.lineno - 1].strip()}"
+            )
+
         for node in ast.walk(tree):
-            if not isinstance(node, (ast.Assign, ast.AugAssign)):
-                continue
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for t in targets:
-                base = t.value if isinstance(t, ast.Subscript) else t
+            if isinstance(node, (ast.Assign, ast.AugAssign)):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                if any(names_the_target(t) for t in targets):
+                    report(node)
+            elif isinstance(node, ast.Delete):
+                if any(names_the_target(t) for t in node.targets):
+                    report(node)
+            elif isinstance(node, ast.Call):
+                func = node.func
                 if (
-                    isinstance(base, ast.Attribute)
-                    and base.attr == attr
-                    and isinstance(base.value, ast.Name)
-                    and base.value.id == head
+                    isinstance(func, ast.Attribute)
+                    and func.attr in mutators
+                    and names_the_target(func.value)
                 ):
-                    offenders.append(
-                        f"{path.name}:{node.lineno} {lines[node.lineno - 1].strip()}"
-                    )
-            if isinstance(t, ast.Attribute) and t.attr in {"insert", "append"}:
-                continue
+                    report(node)
     assert not offenders, f"{target} mutated outside monkeypatch: {offenders}"
 
 
