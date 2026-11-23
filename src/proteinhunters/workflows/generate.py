@@ -327,8 +327,13 @@ def mpnn_model_type(targets, binder_type, requested="auto"):
     return "abmpnn" if binder_type == "antibody" else "soluble_mpnn"
 
 
-def validate_input(job):
+def validate_input(job, allow_bonded=False):
     """Check the job's shape and return the binder length.
+
+    `allow_bonded` admits a job carrying `bondedAtomPairs`, such as a cyclic
+    binder. It is off by default because a bond that the chosen model does not
+    read would be dropped silently; the caller turns it on only for a model and
+    workflow measured to condition on the bond.
 
     The binder is chain A, protein or nucleic, and a DNA binder takes chain B as well
     for its second strand; a nucleic binder carries no MSA, profile or template
@@ -374,8 +379,17 @@ def validate_input(job):
             f"the binder carries {rows} alignment rows, and only a one-row self-MSA "
             "can be refreshed"
         )
-    if job.get("bondedAtomPairs"):
-        raise ValueError("Native cyclic/bonded generation qualification is pending")
+    if job.get("bondedAtomPairs") and not allow_bonded:
+        raise ValueError(
+            "A bonded (cyclic) job runs only under --workflow hallucination with a "
+            "model measured to condition on the bond (BONDED_FEATURE in "
+            "gradients.py); every other combination would fold it as a linear chain"
+        )
+    # A modified residue on a TARGET reaches the fold binary, which rejects the job
+    # with its own exit status part way through a design. Name it here instead.
+    for entry in rest:
+        if "protein" in entry and entry["protein"].get("modifications"):
+            raise ValueError("Modified-residue design integration pending")
     return len(protein["sequence"])
 
 
@@ -1419,7 +1433,18 @@ def main(argv=None):
             parser.error(
                 f"Cannot apply --target-template {args.target_template}: {error}"
             )
-    validate_input(template)
+    # A bond only conditions the design where the gradient worker reads it, which is
+    # the hallucination search with a model measured to respond to it. The cycling
+    # workflows score through the fold binary, where the same measurement has not
+    # been made, so they keep refusing a bonded job rather than folding it linear.
+    from proteinhunters.gradients import BONDED_FEATURE
+
+    validate_input(
+        template,
+        allow_bonded=(
+            args.workflow == "hallucination" and args.model in BONDED_FEATURE
+        ),
+    )
     if args.binder_type == "antibody":
         if not args.cdr_positions:
             detected, info = detect_cdr_positions(

@@ -121,3 +121,22 @@ def test_a_single_stranded_dna_binder_is_refused():
     del job["sequences"][1]
     with pytest.raises(ValueError, match="duplex"):
         validate_input(job)
+
+
+def test_a_modified_target_residue_is_named_before_the_fold_binary_sees_it():
+    """A PTM on a target reaches the fold binary, which fails with its own exit
+    status part way through a design; validation names it up front instead."""
+    job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "G" * 12}},
+            {
+                "protein": {
+                    "id": "B",
+                    "sequence": "MKTAYIAKQRQ",
+                    "modifications": [{"ptmType": "SEP", "ptmPosition": 3}],
+                }
+            },
+        ]
+    }
+    with pytest.raises(ValueError, match="Modified-residue design integration pending"):
+        validate_input(job)

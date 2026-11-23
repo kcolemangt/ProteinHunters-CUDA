@@ -54,6 +54,27 @@ DESIGN_BINS = {
 
 EF2_FEATURE = frozenset({"esmfold2", "esmfold2_fast"})
 
+# Models whose gradient worker conditions on the featuriser's bond block
+# (batch.bondMatrix, batch.bondOrderMatrix), so a bonded design such as a cyclic
+# binder is searched as the macrocycle it claims to be rather than quietly folded
+# as a linear chain.
+#
+# Membership is measured, not assumed. The same 20-residue job was run with and
+# without its bondedAtomPairs, and twice with the bond, to separate the bond's
+# effect from the model's own run-to-run variation. A model qualifies when the
+# bond moves the step-0 loss by at least 0.01 AND by at least ten times that
+# model's repeat variation:
+#
+#   boltz2     0.545 against 0        opendde  1.26 against 1.4e-3
+#   mol1       1.21  against 6.8e-3   protenix2 0.121 against 4.2e-3
+#
+# rosettafold3, chai1 and esmfold2 shift by only 2e-4 to 9e-4. That is
+# reproducible but far too small for a cyclisation constraint on a 20-mer: their
+# features carry the bond without the trunk acting on it. openbind0,
+# intellifold2 and esmfold2_fast reproduce the linear loss exactly. All six are
+# absent, so a bonded job names them rather than folding it linear.
+BONDED_FEATURE = frozenset({"boltz2", "mol1", "opendde", "protenix2"})
+
 WEIGHT_FILES = {
     "esmfold2": "esmfold2.bin.zst",
     "esmfold2_fast": "esmfold2_fast.bin.zst",

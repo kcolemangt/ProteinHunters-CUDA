@@ -11,6 +11,24 @@ Nucleic binders require a separate NAMPNN entrypoint through
 `--nampnn-entrypoint`, with its `models/design_model/s_19137.pt` checkpoint;
 the LigandMPNN setup does not supply NAMPNN.
 
+Targets may be protein, ligand (`--ligand-ccd`/`--ligand-smiles`), DNA or RNA
+(`--nucleic-seq` with `--nucleic-type`). A DNA or RNA target is read by the
+cycling workflows and by hallucination, where it contributes one token per base;
+ESMFold2 is the exception, reading protein chains only, and refuses one rather
+than dropping it. Every design is conditioned on a target: there is no
+unconditional mode.
+
+A bonded job, such as a cyclic binder carrying `bondedAtomPairs`, is accepted
+only by the hallucination workflow and only for a model measured to condition on
+the bond (`BONDED_FEATURE` in `gradients.py`). Other models leave the bond out of
+the features their gradient worker reads, so the design would be folded as a
+linear chain under a cyclic label; those combinations fail validation instead.
+The cycling workflows score through the fold binary, where the same measurement
+has not been made, so they refuse a bonded job.
+
+Modified residues are not supported anywhere; a job carrying `modifications`
+fails validation.
+
 For antibody design, supply the framework sequence and explicit
 `--binder-type antibody --cdr-positions 26-36,54-61,100-117` with ranges appropriate
 to that sequence. Positions are 1-based inclusive sequence indices. Fixed identities

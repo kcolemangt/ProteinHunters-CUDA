@@ -20,6 +20,9 @@ from proteinhunters.design_features import (
 from proteinhunters.initialization import AA20
 from proteinhunters.native import sha256
 
+DNA_BASES = frozenset("ACGT")
+RNA_BASES = frozenset("ACGU")
+
 
 def design_family(model):
     """The featuriser dialect for a model: its own, never a stand-in."""
@@ -51,6 +54,7 @@ def prepare_protein_design(
     This internal primitive refuses them rather than dropping their conditioning.
     """
     from proteinhunters.gradients import (
+        BONDED_FEATURE,
         COMPOSED_FEATURE,
         EF2_FEATURE,
         GRADIENT_MODELS,
@@ -78,8 +82,14 @@ def prepare_protein_design(
     original = json.loads(raw)
     chains = original.get("sequences", [])
 
-    if (len(chains) < 2 and not allow_single_chain) or original.get("bondedAtomPairs"):
+    if len(chains) < 2 and not allow_single_chain:
         raise ValueError("Unbonded protein binder and target chains required")
+    if original.get("bondedAtomPairs") and model not in BONDED_FEATURE:
+        raise ValueError(
+            f"Bonded (cyclic) design is unverified for {model!r}: the same job with "
+            "and without its bondedAtomPairs gives the same loss, so the bond would "
+            "be dropped silently rather than conditioning the design"
+        )
     if not chains:
         raise ValueError("A design job needs at least the binder chain")
 
@@ -93,8 +103,37 @@ def prepare_protein_design(
     for i, entry in enumerate(chains):
         if i == 0 and set(entry) != {"protein"}:
             raise ValueError("The designed binder must be a protein chain")
-        if set(entry) - {"protein", "ligand"}:
-            raise ValueError("Protein binder with protein or ligand targets required")
+        if set(entry) - {"protein", "ligand", "dna", "rna"}:
+            raise ValueError(
+                "Protein binder with protein, ligand, DNA or RNA targets required"
+            )
+        nucleic = next((k for k in ("dna", "rna") if k in entry), None)
+        if nucleic:
+            if ef2:
+                raise ValueError(
+                    "ESMFold2 reads protein chains only; a DNA or RNA target would "
+                    "be dropped from its features"
+                )
+            strand = entry[nucleic]
+            cid = strand.get("id")
+            sequence = strand.get("sequence", "")
+            bases = DNA_BASES if nucleic == "dna" else RNA_BASES
+            if (
+                not isinstance(cid, str)
+                or not cid
+                or cid in ids
+                or not sequence
+                or set(sequence) - bases
+            ):
+                raise ValueError(
+                    "Unique chain IDs and supported DNA or RNA sequences required"
+                )
+            if strand.get("modifications"):
+                raise ValueError("Modified-residue design integration pending")
+            kinds.append("nucleic")
+            ids.append(cid)
+            lengths.append(len(sequence))
+            continue
         if "ligand" in entry:
             kinds.append("ligand")
             ligand = entry["ligand"]
@@ -254,13 +293,13 @@ def prepare_protein_design(
         else:
             flags = np.zeros(n, bool)
         base = 0 if ef2 else 1
-        protein_ids = [base + i for i, k in enumerate(kinds) if k == "protein"]
-        protein_lengths = [
-            length for length, kind in zip(lengths, kinds) if kind == "protein"
+        polymer_ids = [base + i for i, k in enumerate(kinds) if k != "ligand"]
+        polymer_lengths = [
+            length for length, kind in zip(lengths, kinds) if kind != "ligand"
         ]
-        if int((~flags).sum()) != sum(protein_lengths):
-            raise ValueError("Native featurization changed protein token count")
-        if not np.array_equal(asym[~flags], np.repeat(protein_ids, protein_lengths)):
+        if int((~flags).sum()) != sum(polymer_lengths):
+            raise ValueError("Native featurization changed polymer token count")
+        if not np.array_equal(asym[~flags], np.repeat(polymer_ids, polymer_lengths)):
             raise ValueError("Native token chain ordering does not match input")
         ligand_ids = {base + i for i, k in enumerate(kinds) if k == "ligand"}
         if set(asym[flags].tolist()) - ligand_ids:

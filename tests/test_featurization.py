@@ -295,7 +295,7 @@ def test_ef2_refuses_a_ligand_whose_atoms_the_featuriser_did_not_flag(
         archive.write(Path(command[1]))
 
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(ValueError, match="protein token count"):
+    with pytest.raises(ValueError, match="polymer token count"):
         prepare_protein_design(
             json.dumps(ligand_job).encode(),
             tmp_path / "out",
@@ -304,4 +304,88 @@ def test_ef2_refuses_a_ligand_whose_atoms_the_featuriser_did_not_flag(
             msa_rows=4,
             model="esmfold2",
             fold_bundle=bundle,
+        )
+
+
+def test_a_dropped_nucleic_target_is_caught_by_the_polymer_count(tmp_path, monkeypatch):
+    """A nucleic target contributes one token per base to the polymer count.
+
+    If the featuriser silently omitted the chain, the remaining tokens would still
+    match the binder on its own, so the count has to include the nucleic bases for
+    the omission to be visible.
+    """
+    from proteinhunters.design_features import FeatureArchive
+
+    binary = tmp_path / "af3-featurise"
+    binary.write_text("native fixture")
+    binary.chmod(0o755)
+    job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "XX"}},
+            {"dna": {"id": "B", "sequence": "ACGT"}},
+        ]
+    }
+
+    def run(command, **kwargs):
+        archive = FeatureArchive.__new__(FeatureArchive)
+        archive.entries = {
+            "batch.tokens": ("m", 2),
+            "batch.features.asymId": ("i", np.array([1, 1], dtype="<i4")),
+        }
+        archive.write(Path(command[1]))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ValueError, match="polymer token count"):
+        prepare_protein_design(
+            json.dumps(job).encode(),
+            tmp_path / "out",
+            binary=binary,
+            seed=7,
+            msa_rows=4,
+            model="boltz2",
+        )
+
+
+def test_esmfold2_refuses_a_nucleic_target(tmp_path):
+    """ESMFold2 reads protein chains only; a nucleic target would be dropped."""
+    bundle = tmp_path / "af3am-esmfold2"
+    bundle.mkdir()
+    binary = tmp_path / "ef2-featurise"
+    binary.write_text("native fixture")
+    binary.chmod(0o755)
+    job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "XX"}},
+            {"rna": {"id": "B", "sequence": "ACGU"}},
+        ]
+    }
+    with pytest.raises(ValueError, match="protein chains only"):
+        prepare_protein_design(
+            json.dumps(job).encode(),
+            tmp_path / "out",
+            binary=tmp_path / "af3-featurise",
+            seed=7,
+            model="esmfold2",
+            fold_bundle=bundle,
+        )
+
+
+def test_nucleic_target_rejects_a_sequence_outside_its_alphabet(tmp_path):
+    """U in DNA, or T in RNA, is a mistake rather than a base to featurise."""
+    binary = tmp_path / "af3-featurise"
+    binary.write_text("native fixture")
+    binary.chmod(0o755)
+    job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "XX"}},
+            {"dna": {"id": "B", "sequence": "ACGU"}},
+        ]
+    }
+    with pytest.raises(ValueError, match="DNA or RNA sequences required"):
+        prepare_protein_design(
+            json.dumps(job).encode(),
+            tmp_path / "out",
+            binary=binary,
+            seed=7,
+            model="boltz2",
         )

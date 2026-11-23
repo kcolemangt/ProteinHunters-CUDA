@@ -430,3 +430,14 @@ def test_old_worker_requests_restart_for_feature_updates(tmp_path):
     with session:
         assert not session.supports_feature_refresh
         assert session.refresh_features(tmp_path / "not needed") is False
+
+
+def test_bonded_feature_holds_only_measured_models():
+    """A bond that the trunk does not act on would fold a macrocycle as a linear
+    chain under a cyclic label, so membership stays an explicit measured list."""
+    from proteinhunters.gradients import BONDED_FEATURE, GRADIENT_MODELS
+
+    assert BONDED_FEATURE == {"boltz2", "mol1", "opendde", "protenix2"}
+    assert BONDED_FEATURE <= set(GRADIENT_MODELS)
+    for model in ("esmfold2", "esmfold2_fast", "openbind0", "intellifold2"):
+        assert model not in BONDED_FEATURE
