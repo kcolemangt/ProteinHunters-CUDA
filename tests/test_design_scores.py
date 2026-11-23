@@ -305,7 +305,7 @@ def test_per_target_pae_is_empty_rather_than_optimistic_when_unusable():
     assert per_target_pae(np.zeros(5), ["A"] * 5) == {}
     assert per_target_pae(np.zeros((4, 4)), ["A"] * 4) == {}
     chain, worst = weakest_target({})
-    assert chain is None and worst != worst
+    assert chain is None and math.isnan(worst)
 
 
 def test_chain_pair_scores_splits_two_targets_from_the_summary():

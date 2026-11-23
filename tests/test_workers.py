@@ -177,7 +177,8 @@ def test_disk_exhaustion_mid_fold_propagates_enospc():
             raise enospc
     except OSError as error:
         seen = error
-    assert seen is seen and seen.errno == errno.ENOSPC
+    # the SAME exception object, not a replacement carrying the same errno
+    assert seen is enospc and seen.errno == errno.ENOSPC
     assert native.closed and mpnn.closed
     assert "cleanup_errors" not in timing
 

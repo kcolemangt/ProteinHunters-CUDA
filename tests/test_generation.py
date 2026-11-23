@@ -541,9 +541,6 @@ def test_an_unmeasurable_rg_does_not_reject_a_candidate():
     import math
 
     candidate = {"binder_rg": float("nan"), "ala": 0.1, "plddt": 0.9, "iptm": 0.9}
-    rg_ok = (
-        not (candidate["binder_rg"] == candidate["binder_rg"])
-        or candidate["binder_rg"] <= 20
-    )
+    rg_ok = math.isnan(candidate["binder_rg"]) or candidate["binder_rg"] <= 20
     assert rg_ok is True
     assert math.isnan(candidate["binder_rg"])

@@ -743,8 +743,10 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                 else float("nan")
             )
 
+            # A nucleic binder has no CA atoms, so Rg is NaN and the gate does
+            # not apply; the reference has no design-time Rg gate either.
             rg_ok = (
-                not (candidate["binder_rg"] == candidate["binder_rg"])
+                math.isnan(candidate["binder_rg"])
                 or candidate["binder_rg"] <= rg_threshold
             )
             candidate["public_quality_passed"] = (
