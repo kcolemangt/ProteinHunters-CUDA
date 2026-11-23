@@ -14,7 +14,6 @@ import ast
 import pathlib
 
 import pytest
-
 from budgets import PATIENT
 
 TESTS = sorted(pathlib.Path(__file__).resolve().parent.glob("*.py"))
