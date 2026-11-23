@@ -26,7 +26,10 @@ test = ["pytest>=8,<10", "ruff>=0.14,<1"]
 # module per test, pytest-xdist runs the suite in parallel. Neither is needed
 # to run the tests; both are needed to show that the order they run in and the
 # state they share do not change the result.
-flake = ["pytest-randomly>=5,<6", "pytest-xdist>=3,<4"]
+# The lower bounds stay loose because this project supports Python 3.9, and
+# pytest-randomly 5 requires 3.10: a floor of 5 makes the extra uninstallable
+# on the oldest interpreter the package claims to support.
+flake = ["pytest-randomly>=3.15", "pytest-xdist>=3,<4"]
 # Antibody CDR auto-detection. ANARCI shells out to HMMER's hmmscan, which is
 # not a Python package: install HMMER separately and put it on PATH. Without
 # this extra, --binder-type antibody still works with explicit --cdr-positions.
