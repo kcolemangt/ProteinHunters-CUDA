@@ -22,6 +22,11 @@ Issues = "https://github.com/yehlincho/ProteinHunters-Universe/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10", "ruff>=0.14,<1"]
+# Flake hunting: pytest-randomly shuffles test order and reseeds the random
+# module per test, pytest-xdist runs the suite in parallel. Neither is needed
+# to run the tests; both are needed to show that the order they run in and the
+# state they share do not change the result.
+flake = ["pytest-randomly>=5,<6", "pytest-xdist>=3,<4"]
 # Antibody CDR auto-detection. ANARCI shells out to HMMER's hmmscan, which is
 # not a Python package: install HMMER separately and put it on PATH. Without
 # this extra, --binder-type antibody still works with explicit --cdr-positions.
