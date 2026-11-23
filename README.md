@@ -410,5 +410,10 @@ proteinhunters-predict --help
 Tests use synthetic inputs and do not require model weights. Optional integration
 checks are skipped when their external checkpoints are not configured.
 
+The suite is also run shuffled, in parallel, under perturbed clocks and one test
+per interpreter, on every push. See [determinism](docs/determinism.md) for what
+those checks are, how to run them, and how to reproduce a flake from the seed of
+the run that failed.
+
 The Python package is MIT licensed. Native source and model weights have separate
 terms; required upstream notices are retained in `licenses/` and the native source.

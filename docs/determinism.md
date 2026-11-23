@@ -1,0 +1,91 @@
+# Keeping the test suite deterministic
+
+A test that fails once in fifty runs is worse than one that fails always: it
+teaches people to re-run rather than to look. This describes what is in place to
+stop that, and how to run each check yourself.
+
+Everything here runs in CI on every push - see the `determinism` and `isolation`
+jobs in `.github/workflows/tests.yml` - so none of it needs to be remembered.
+
+## The rule the budgets follow
+
+A test that asserts a worker **succeeds** must not also assert that it was
+quick. Interpreter startup is about 30 ms on an idle machine here and 0.3 s
+under full load, so a budget chosen to look tidy becomes a failure that depends
+on what else the machine is doing. That is not hypothetical: a `timeout=0.1`
+covering interpreter startup failed 20 times out of 20 under load.
+
+Use `budgets.PATIENT`. Only a test whose assertion **is** the timeout should use
+a short one, and it should keep the short clock on the step under test rather
+than on process startup - start the worker patiently, then tighten.
+`tests/test_flake_guards.py` enforces this and lists the two legitimate
+exceptions by name.
+
+## Running the checks
+
+Install the extra first: `pip install '.[test,flake]'`.
+
+```sh
+# Order: pytest-randomly reshuffles and reseeds per test on every run.
+pytest -q                      # a different order each time
+pytest -q --randomly-seed=2    # or a specific one, to reproduce a failure
+pytest -q -n auto              # parallel: shared state, tmp collisions
+
+# Hash seed: dict and set iteration order.
+PYTHONHASHSEED=0 pytest -q
+
+# Isolation: every test alone in a fresh interpreter. Exhaustive over
+# cross-test dependence rather than a sample of orderings.
+pytest -q --collect-only | grep '::' > ids.txt
+xargs -P 4 -I{} sh -c 'pytest "{}" -q >/dev/null || echo "{}"' < ids.txt
+```
+
+## Perturbation: attack the inputs, do not just classify them
+
+`tools/perturb.py` corrupts one source of nondeterminism at a time. A test whose
+verdict is unchanged while its only nondeterministic input is driven
+adversarially does not depend on it.
+
+```sh
+PYTHONPATH=tools PERTURB=clock CLOCK_FACTOR=50 pytest -q -p perturb
+PYTHONPATH=tools PERTURB=rng     pytest -q -p perturb
+PYTHONPATH=tools PERTURB=uuid    pytest -q -p perturb
+PYTHONPATH=tools PERTURB=threads pytest -q -p perturb
+```
+
+`clock` reports every interval inflated by `CLOCK_FACTOR`, which is a machine
+that much slower. The suite passes at 200x. For scale, the worst real condition
+measured here - every core saturated - was 10x, so the budgets carry about
+twenty times the margin the worst observed case needs. Past roughly 400x what
+breaks is a deadline shrinking in real terms, which is inherent to deadlines
+rather than a defect.
+
+## Which tests could vary, and why
+
+```sh
+PYTHONPATH=tools NONDET_OUT=nondet.json pytest -q -p no:randomly -p nondet_probe
+```
+
+`tools/nondet_probe.py` wraps the clock, the random sources, thread and process
+creation, and installs an audit hook for sockets and subprocesses, then
+attributes every call to the test that made it. Attribution is the point:
+without it the report says 538 of 538, because pytest-randomly reseeds numpy
+before each test, which says nothing about the test.
+
+The last run put 124 tests in contact with such a primitive, all accounted for:
+the clock only feeds instrumentation that tests assert on as `>= 0` or as an
+exact `0` sentinel, `numpy.random.default_rng` is given an explicit seed at both
+call sites, and the one `uuid4` names a queue file no test refers to.
+
+## What this does and does not establish
+
+It closes mechanisms. It does not prove that no flaky test remains - that is a
+claim about future runs on unknown hardware, and no amount of passing runs
+settles it. Six order- or timing-dependent failures have been found and fixed
+this way, the most recent of which appeared only on Python 3.9 under two of
+twelve shuffle seeds, so the checks are worth running rather than trusted to
+have finished the job.
+
+If you find a flake, reproduce it with `--randomly-seed=<seed>` from the failing
+run, fix the mechanism rather than the symptom, and add a guard to
+`tests/test_flake_guards.py` that fails on its shape.
