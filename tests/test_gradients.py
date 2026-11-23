@@ -89,7 +89,9 @@ def test_invalid_request_never_starts_worker(tmp_path):
     with pytest.raises(ValueError, match=r"Contact counts must be positive integers"):
         w.evaluate(np.ones((2, 20)), topk_inter=0)
     assert w.process is None
-    with pytest.raises(ValueError, match=r"Expected finite tokens-by-20 pseudo sequence"):
+    with pytest.raises(
+        ValueError, match=r"Expected finite tokens-by-20 pseudo sequence"
+    ):
         w.evaluate(np.full((2, 20), float("nan")))
     assert w.process is None
 
@@ -111,7 +113,9 @@ def test_worker_must_acknowledge_full_prepared_msa(tmp_path):
         .replace("batch.numMsa 1", "batch.numMsa 4096")
         .replace("batch.sequences 1", "batch.sequences 3")
     )
-    w = GradientSession(w.binary, w.bundle, w.features, w.output, tokens=2, timeout=PATIENT)
+    w = GradientSession(
+        w.binary, w.bundle, w.features, w.output, tokens=2, timeout=PATIENT
+    )
     assert w.provenance["msa_requested_rows"] == 4096
     assert w.msa_rows == 3
     with pytest.raises(ValueError, match="protocol"):

@@ -80,7 +80,6 @@ def test_every_definition_finds_the_cdr3_inside_the_junction(scheme):
     assert cys < cdr3[0] <= cdr3[1] <= trp
 
 
-
 @needs_anarci
 def test_kabat_cdrs_of_trastuzumab_match_the_published_ones():
     """The light-chain rows of the table, against a reference outside this repo."""
@@ -111,7 +110,9 @@ def test_the_shipped_example_positions_are_what_anarci_detects():
     import importlib.util
     from pathlib import Path
 
-    runner = Path(__file__).resolve().parent.parent / "examples" / "run_proteinhunters.py"
+    runner = (
+        Path(__file__).resolve().parent.parent / "examples" / "run_proteinhunters.py"
+    )
     spec = importlib.util.spec_from_file_location("run_proteinhunters", runner)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

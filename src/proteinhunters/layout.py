@@ -67,8 +67,9 @@ def apply_defaults(args, model=None):
     without `--gradient-binary` does not grow one.
     """
     filled = {}
-    for name, value in defaults(model if model is not None else
-                               getattr(args, "model", None)).items():
+    for name, value in defaults(
+        model if model is not None else getattr(args, "model", None)
+    ).items():
         if hasattr(args, name) and not getattr(args, name):
             setattr(args, name, str(value))
             filled[name] = str(value)

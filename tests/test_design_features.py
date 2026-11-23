@@ -56,7 +56,10 @@ def test_padding_deletion_policy_masks_and_unmodified_source(tmp_path):
 def test_invalid_preparation_never_creates_output(tmp_path, design, target, rows):
     path = source(tmp_path)
     out = tmp_path / "prepared"
-    with pytest.raises(ValueError, match=r"Binary design/target masks must match tokens|Design and target masks overlap|Nonempty binary design/target masks must match tokens|Prepared MSA pool exceeds requested depth; select rows explicitly first"):
+    with pytest.raises(
+        ValueError,
+        match=r"Binary design/target masks must match tokens|Design and target masks overlap|Nonempty binary design/target masks must match tokens|Prepared MSA pool exceeds requested depth; select rows explicitly first",
+    ):
         prepare_design_features(
             path, out, design_mask=design, target_mask=target, msa_rows=rows
         )

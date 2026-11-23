@@ -55,7 +55,9 @@ def test_worker_reuses_weights_but_invalidates_changed_content(tmp_path):
         assert second["io"]["checkpoint_read_bytes"] == checkpoint.stat().st_size
         assert json.loads((tmp_path / "second.log").read_text())["reads"] == 1
         checkpoint.write_text('{"weight":2}')
-        worker.execute(command, tmp_path / "third.log", timeout=PATIENT, environment=env)
+        worker.execute(
+            command, tmp_path / "third.log", timeout=PATIENT, environment=env
+        )
         result = json.loads((tmp_path / "third.log").read_text())
         assert result == {"reads": 2, "value": {"weight": 2}}
     assert worker.process.poll() is not None

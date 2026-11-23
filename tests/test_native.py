@@ -237,7 +237,9 @@ def test_esmfold_maps_recycles_to_passes_and_preserves_missing_ranking(
     (lm / ".source").write_text(BASE + EF2_REVISION + "/lm/esmc.bin.zst")
     binary = original.binary
     binary.write_text(binary.read_text().replace("'ranking_score':.65,", ""))
-    with NativeSession(binary, original.weights_root, "esmfold2", timeout=PATIENT) as worker:
+    with NativeSession(
+        binary, original.weights_root, "esmfold2", timeout=PATIENT
+    ) as worker:
         monkeypatch.setattr(
             worker,
             "_ef2_request",
@@ -277,7 +279,10 @@ def test_ef2_alignment_bridge_preserves_msa_and_chain_copies():
         ("unpairedMsaPath", "/missing"),
     ]:
         protein[key] = value
-        with pytest.raises(ValueError, match=r"ESMFold2 does not support templates|ESMFold2 paired MSA integration is unavailable|ESMFold2 requires inline unpairedMsa, not an external MSA path"):
+        with pytest.raises(
+            ValueError,
+            match=r"ESMFold2 does not support templates|ESMFold2 paired MSA integration is unavailable|ESMFold2 requires inline unpairedMsa, not an external MSA path",
+        ):
             ef2_alignments(job)
         del protein[key]
 

@@ -123,7 +123,10 @@ def test_supplied_nucleic_sequence_masks_with_n():
 
 @pytest.mark.parametrize("bad", ["", "ACDEFB", "acdef"])
 def test_supplied_sequence_is_validated(bad):
-    with pytest.raises(ValueError, match=r"A supplied binder sequence has residues outside the protein alphabet|A supplied binder sequence must not be empty"):
+    with pytest.raises(
+        ValueError,
+        match=r"A supplied binder sequence has residues outside the protein alphabet|A supplied binder sequence must not be empty",
+    ):
         percent_x(minimum=6, maximum=6, percent=20, seed=7, sequence=bad)
 
 

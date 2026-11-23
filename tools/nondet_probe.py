@@ -53,7 +53,7 @@ def _origin():
         if "nondet_probe" not in name:
             if name.startswith(PROJECT) and "/.venv/" not in name:
                 return "tests" if "/tests/" in name else "src"
-            return None          # a library or plugin, not this project
+            return None  # a library or plugin, not this project
         frame = frame.f_back
     return None
 
@@ -85,20 +85,40 @@ for fn in ("time", "monotonic", "perf_counter", "sleep", "monotonic_ns", "time_n
     _wrap(time, fn, f"clock:{fn}")
 
 # --- random sources --------------------------------------------------------
-for fn in ("random", "randint", "choice", "choices", "shuffle", "sample",
-           "uniform", "gauss", "getrandbits"):
+for fn in (
+    "random",
+    "randint",
+    "choice",
+    "choices",
+    "shuffle",
+    "sample",
+    "uniform",
+    "gauss",
+    "getrandbits",
+):
     _wrap(random, fn, f"random:{fn}")
 _wrap(os, "urandom", "random:os.urandom")
 
 with contextlib.suppress(Exception):
     import uuid
+
     for fn in ("uuid1", "uuid4"):
         _wrap(uuid, fn, f"random:{fn}")
 
 with contextlib.suppress(Exception):
     import numpy.random as npr
-    for fn in ("rand", "randn", "randint", "random", "choice", "shuffle",
-               "permutation", "default_rng", "seed"):
+
+    for fn in (
+        "rand",
+        "randn",
+        "randint",
+        "random",
+        "choice",
+        "shuffle",
+        "permutation",
+        "default_rng",
+        "seed",
+    ):
         _wrap(npr, fn, f"random:numpy.{fn}")
 
 # --- threads ---------------------------------------------------------------
@@ -106,8 +126,15 @@ _wrap(threading.Thread, "start", "thread:start")
 
 # --- audit hook: sockets, subprocesses, exec -------------------------------
 INTERESTING = (
-    "socket.connect", "socket.bind", "socket.getaddrinfo", "socket.__new__",
-    "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.fork",
+    "socket.connect",
+    "socket.bind",
+    "socket.getaddrinfo",
+    "socket.__new__",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.spawn",
+    "os.fork",
     "urllib.Request",
 )
 
@@ -129,6 +156,7 @@ def pytest_runtest_setup(item):
 
 def pytest_sessionfinish(session, exitstatus):
     import json
+
     out = {k: sorted(v) for k, v in CALLS.items() if v}
     path = os.environ.get("NONDET_OUT", "/tmp/nondet.json")
     with open(path, "w") as fh:

@@ -12,7 +12,6 @@ CHAIN_BREAK_ANGSTROM = 4.3
 HYDROPHOBIC = frozenset("ACVILMFWY")
 
 
-
 def _finite(values):
     values = np.asarray(values, dtype=float).ravel()
     return values[np.isfinite(values)]

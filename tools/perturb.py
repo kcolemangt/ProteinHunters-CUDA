@@ -29,7 +29,9 @@ FACTOR = float(os.environ.get("CLOCK_FACTOR", "50"))
 
 if MODE == "clock":
     _origin_m, _origin_p, _origin_t = (
-        time.monotonic(), time.perf_counter(), time.time(),
+        time.monotonic(),
+        time.perf_counter(),
+        time.time(),
     )
     _real_m, _real_p, _real_t = time.monotonic, time.perf_counter, time.time
 

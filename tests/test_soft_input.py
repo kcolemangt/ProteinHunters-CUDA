@@ -26,5 +26,8 @@ def test_roundtrip_and_fixed_mask():
     ],
 )
 def test_invalid_payload_rejected(rows, mask, length):
-    with pytest.raises(ValueError, match=r"Expected 20 normalized amino-acid probabilities per residue|Soft input must match the binder length|Soft mask must be binary"):
+    with pytest.raises(
+        ValueError,
+        match=r"Expected 20 normalized amino-acid probabilities per residue|Soft input must match the binder length|Soft mask must be binary",
+    ):
         serialize(rows, mask, length)

@@ -100,6 +100,7 @@ def test_martin_reuses_the_chothia_loops():
 # arithmetic over declared lengths. That makes it an independent statement of
 # where the loops are, arrived at without ANARCI in the loop.
 
+
 @needs_anarci
 def test_imgt_detection_reproduces_germinals_declared_nanobody_layout():
     detected, info = detect_cdr_positions(GERMINAL_NB, scheme="imgt")

@@ -30,3 +30,93 @@ jobs:
           .venv/bin/python -m pytest -q
           .venv/bin/proteinhunters-generate --help
           .venv/bin/proteinhunters-predict --help
+
+  # A suite is only as deterministic as the machines it has run on. The job
+  # above runs it once per combination, which cannot see an order dependence, a
+  # race, or a budget that is only generous on the machine it was written on.
+  # This one varies what that machine is, and attacks the inputs the tests are
+  # exposed to. Runners are shared and noisy, which is the point: the condition
+  # that exposed the original defect here was a loaded machine.
+  determinism:
+    name: determinism (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test,flake]'
+
+      - name: Order and parallelism
+        shell: bash
+        run: |
+          # pytest-randomly reshuffles and reseeds per test on every run, so
+          # five runs are five orders, not the same order five times.
+          for i in 1 2 3 4 5; do python -m pytest -q; done
+          python -m pytest -q -n auto
+
+      - name: Hash seed
+        shell: bash
+        run: |
+          for seed in 0 1 4099; do PYTHONHASHSEED=$seed python -m pytest -q; done
+
+      - name: Perturbed inputs
+        shell: bash
+        env:
+          PYTHONPATH: tools
+        run: |
+          # Each mode corrupts exactly one thing the suite is exposed to; see
+          # tools/perturb.py. The clock factor is a machine 50x slower than the
+          # runner, which is well past any load a runner actually sees.
+          PERTURB=clock CLOCK_FACTOR=50 python -m pytest -q -p perturb
+          PERTURB=rng     python -m pytest -q -p perturb
+          PERTURB=uuid    python -m pytest -q -p perturb
+          PERTURB=threads python -m pytest -q -p perturb
+
+      - name: Exposure report
+        shell: bash
+        env:
+          PYTHONPATH: tools
+          NONDET_OUT: nondet.json
+        run: |
+          # Not a gate: it prints which tests reach a nondeterministic
+          # primitive on THIS machine, so a new one is visible in the log.
+          python -m pytest -q -p no:randomly -p nondet_probe
+          python - <<'PY'
+          import json
+          d = {k: v for k, v in json.load(open("nondet.json")).items()
+               if k != "<import/collection>"}
+          print(f"tests reaching a nondeterministic primitive: {len(d)}")
+          for test, calls in sorted(d.items()):
+              print(f"  {test}: {', '.join(calls)}")
+          PY
+
+  # Every test alone in a fresh interpreter: no test may depend on any other.
+  # Exhaustive over the suite rather than a sample of orderings, so it is worth
+  # the runtime; one platform is enough, since cross-test state is not
+  # platform-specific.
+  isolation:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test]'
+      - name: Each test in its own interpreter
+        shell: bash
+        run: |
+          python -m pytest -q --collect-only | grep '::' > ids.txt
+          echo "collected $(wc -l < ids.txt) tests"
+          : > failures.txt
+          xargs -P 4 -I{} sh -c \
+            'python -m pytest "{}" -q >/dev/null 2>&1 || echo "{}" >> failures.txt' \
+            < ids.txt
+          if [ -s failures.txt ]; then
+            echo "tests that fail when run alone:"; cat failures.txt; exit 1
+          fi
+          echo "all pass in isolation"

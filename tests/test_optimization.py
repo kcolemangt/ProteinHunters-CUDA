@@ -90,7 +90,10 @@ def test_fixed_identities_reach_every_objective_call(schedule, optimizer):
     "fixed", [{3: "A"}, {-1: "A"}, {True: "A"}, {1: "AA"}, {1: "X"}, {0: "A", 1: "C"}]
 )
 def test_invalid_or_fully_fixed_design_rejected(fixed):
-    with pytest.raises(ValueError, match=r"At least one unfixed design position required|Fixed identity must be a canonical amino acid|Fixed position outside binder"):
+    with pytest.raises(
+        ValueError,
+        match=r"At least one unfixed design position required|Fixed identity must be a canonical amino acid|Fixed position outside binder",
+    ):
         optimize(
             None,
             np.ones((2, 20), np.float32) / 20,

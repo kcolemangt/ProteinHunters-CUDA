@@ -72,7 +72,10 @@ def test_invalid_budgets_are_refused(tmp_path, bad):
         chains="A,B",
     )
     arguments.update(bad)
-    with pytest.raises(ValueError, match=r"Invalid NAMPNN temperature|Positive sample count and non-negative seed required"):
+    with pytest.raises(
+        ValueError,
+        match=r"Invalid NAMPNN temperature|Positive sample count and non-negative seed required",
+    ):
         redesign_nucleic(tmp_path / "s.pdb", tmp_path / "out", **arguments)
 
 

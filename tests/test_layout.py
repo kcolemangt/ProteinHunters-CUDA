@@ -69,7 +69,9 @@ def test_nothing_is_supplied_outside_a_checkout(monkeypatch):
     assert args.binary is None
 
 
-def test_the_root_marker_is_the_repository_rather_than_any_parent(tmp_path, monkeypatch):
+def test_the_root_marker_is_the_repository_rather_than_any_parent(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(layout, "_ROOT", tmp_path)
     assert layout.root() is None
     (tmp_path / "upstream.json").write_text("{}")

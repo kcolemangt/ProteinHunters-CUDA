@@ -25,12 +25,10 @@ TESTS = sorted(pathlib.Path(__file__).resolve().parent.glob("*.py"))
 # number is invalidated by any edit above it, which makes the guard fail for
 # reasons that have nothing to do with the defect it exists to catch.
 TIMEOUT_EXCEPTIONS = {
-    "test_native_startup_timeout_closes_the_worker":
-        "the 0.1s budget IS what this asserts: start() must refuse rather than "
-        "block on the worker's sleep",
-    "test_native_stalled_response_times_out":
-        "the response deadline under test, tightened only after the worker is "
-        "up so it never races interpreter startup",
+    "test_native_startup_timeout_closes_the_worker": "the 0.1s budget IS what this asserts: start() must refuse rather than "
+    "block on the worker's sleep",
+    "test_native_stalled_response_times_out": "the response deadline under test, tightened only after the worker is "
+    "up so it never races interpreter startup",
 }
 
 
@@ -92,9 +90,7 @@ def test_no_test_asserts_success_inside_a_short_timeout():
     )
 
 
-@pytest.mark.parametrize(
-    "target", ["os.environ", "sys.modules", "sys.path"]
-)
+@pytest.mark.parametrize("target", ["os.environ", "sys.modules", "sys.path"])
 def test_process_wide_state_is_only_touched_through_monkeypatch(target):
     """Anything set directly here survives into whatever test runs next.
 
@@ -118,7 +114,9 @@ def test_process_wide_state_is_only_touched_through_monkeypatch(target):
                     and isinstance(base.value, ast.Name)
                     and base.value.id == head
                 ):
-                    offenders.append(f"{path.name}:{node.lineno} {lines[node.lineno-1].strip()}")
+                    offenders.append(
+                        f"{path.name}:{node.lineno} {lines[node.lineno - 1].strip()}"
+                    )
             if isinstance(t, ast.Attribute) and t.attr in {"insert", "append"}:
                 continue
     assert not offenders, f"{target} mutated outside monkeypatch: {offenders}"
