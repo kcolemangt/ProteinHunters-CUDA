@@ -69,13 +69,15 @@ PYTHONPATH=tools NONDET_OUT=nondet.json pytest -q -p no:randomly -p nondet_probe
 `tools/nondet_probe.py` wraps the clock, the random sources, thread and process
 creation, and installs an audit hook for sockets and subprocesses, then
 attributes every call to the test that made it. Attribution is the point:
-without it the report says 538 of 538, because pytest-randomly reseeds numpy
-before each test, which says nothing about the test.
+without it the report says every test touches randomness, because
+pytest-randomly reseeds numpy before each test, which says nothing about the
+test.
 
-The last run put 124 tests in contact with such a primitive, all accounted for:
-the clock only feeds instrumentation that tests assert on as `>= 0` or as an
-exact `0` sentinel, `numpy.random.default_rng` is given an explicit seed at both
-call sites, and the one `uuid4` names a queue file no test refers to.
+The last run put 124 of 539 tests in contact with such a primitive, all
+accounted for: the clock only feeds instrumentation that tests assert on as
+`>= 0` or as an exact `0` sentinel, `numpy.random.default_rng` is given an
+explicit seed at both call sites, and the one `uuid4` names a queue file no
+test refers to.
 
 ## What this does and does not establish
 
