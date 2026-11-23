@@ -137,3 +137,46 @@ jobs:
             echo "tests that fail when run alone:"; cat failures.txt; exit 1
           fi
           echo "all pass in isolation"
+
+  # pyproject declares numpy>=1.26 and gemmi>=0.7, and nothing was testing those
+  # floors: every run used the newest. A declared lower bound that is never
+  # exercised is an untested claim, and version-dependent behaviour is not
+  # hypothetical here - the numpy.testing import that produced an
+  # order-dependent failure exists on 2.0.2 and is gone on 2.5.5.
+  floor:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - run: python -m pip install '.[test]'
+      - name: Downgrade to the declared minimums
+        run: |
+          python -m pip install 'numpy==1.26.*' 'gemmi==0.7.*'
+          python -c "import numpy, gemmi; print(numpy.__version__, gemmi.__version__)"
+      - run: python -m pytest -q
+
+  # A second libc. musl differs from glibc in its allocator, its threading and
+  # its locale handling, and the image ships no git, which is how six tests that
+  # errored on a missing external tool were found.
+  musl:
+    runs-on: ubuntu-22.04
+    container: python:3.12-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          apk add --no-cache git
+          python -m pip install '.[test,flake]'
+          ldd /bin/busybox | head -1
+      - name: Suite, shuffled
+        run: |
+          for i in 1 2 3; do python -m pytest -q; done
+      - name: Perturbed inputs
+        env:
+          PYTHONPATH: tools
+        run: |
+          PERTURB=clock CLOCK_FACTOR=50 python -m pytest -q -p perturb
+          PERTURB=rng     python -m pytest -q -p perturb
+          PERTURB=threads python -m pytest -q -p perturb
