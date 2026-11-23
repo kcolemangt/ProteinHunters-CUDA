@@ -96,11 +96,26 @@ See [usage](docs/usage.md) for constraints, model selection, and output retentio
 
 ## Measured speed
 
-One A100 80GB PCIe (driver 555.52.04, CUDA 12.8), a 94-residue binder with a
-117-residue target, bucket 256, 200 diffusion steps, one sample, mixed precision.
-Startup is the one-time resident-worker cost, including weight load, and is shared
-by every design in the same command. Fold and apo are means over three repeats
-after a warm-up design, measured by `proteinhunters-predict` and recorded in each
+Every number below was measured on one A100 80GB PCIe (driver 555.52.04, CUDA
+12.8), with a single job on the card at a time. These are execution timings on
+one machine: they say nothing about prediction accuracy, design quality, or
+binding. Except where repeats are stated, each row is one run and carries no
+run-to-run variance. Hallucination is also not bit-reproducible from a seed —
+the forward pass is deterministic but gradient reduction order is not, and over
+125 steps that changes the resulting sequence.
+
+Two targets recur throughout:
+
+- **PD-L1** — the CD274 extracellular domain, 114 residues, with a 1024-row
+  MSA, against a 120-residue designed binder, 234 tokens.
+- **SAM** — a ligand target by CCD code, no MSA, against a 150-residue binder.
+
+### Prediction
+
+A 94-residue binder with a 117-residue target, bucket 256, 200 diffusion steps,
+one sample, mixed precision. Startup is the one-time resident-worker cost,
+including weight load, and is shared by every design in the same command. Fold
+and apo are means over three repeats after a warm-up design, recorded in each
 `metrics.json` under `stage_seconds`.
 
 | Model | Startup (s) | Fold, 3 recycles (s) | Fold, 10 recycles (s) | Apo, 10 recycles (s) |
@@ -117,94 +132,58 @@ after a warm-up design, measured by `proteinhunters-predict` and recorded in eac
 | `esmfold2` | 8.9 | 0.82 | 1.29 | 0.66 |
 | `esmfold2_fast` | 9.4 | 0.71 | 0.93 | 0.57 |
 
-These are execution timings on one machine and one input size, not a scientific
-benchmark; they say nothing about prediction accuracy. Timings scale with sequence
-length, bucket, recycles, and diffusion steps. Reproduce them on your own hardware
-by passing several `--design` directories to one `proteinhunters-predict` command
-and reading `stage_seconds` from the per-design `metrics.json`.
+Timings scale with sequence length, bucket, recycles, and diffusion steps.
+Reproduce them by passing several `--design` directories to one
+`proteinhunters-predict` command and reading `stage_seconds` from the
+per-design `metrics.json`.
 
-## Measured design-search speed
+### Design search
 
-Same machine as above. PD-L1 (CD274 extracellular domain, 114 residues) with a
-1024-row MSA against a 120-residue designed binder, 234 tokens. Default
-hallucination settings: 125 steps (75 soft, 45 temperature, 5 hard), learning
-rate 0.2, SGD, `gumbel_softmax` initialization, apo term off. Per-step time is
-the median over steps 1-124 of `hallucination/optimization.json`; step 0 is
-excluded because it carries gradient-worker start-up.
+Default hallucination settings: 125 steps (75 soft, 45 temperature, 5 hard),
+learning rate 0.2, SGD, `gumbel_softmax` initialization, apo term off. Per-step
+time is the median over steps 1-124 of `hallucination/optimization.json`; step 0
+is excluded because it carries gradient-worker start-up.
 
-| Model | ms/step | 125 steps (s) |
-|---|---|---|
-| `alphafold3` | 506 | 74.8 |
-| `openbind0` | 507 | 73.5 |
-| `rosettafold3` | 568 | 80.6 |
-| `boltz2` | 671 | 92.7 |
-| `protenix2` | 979 | 143.5 |
-| `chai1` | 1016 | 137.3 |
-| `esmfold2_fast` | 1296 | 170.2 |
-| `mol1` | 1313 | 183.3 |
-| `opendde` | 1520 | 219.3 |
-| `esmfold2` | 2050 | 257.5 |
-| `intellifold2` | 2282 | 321.7 |
+| Model | PD-L1 ms/step | PD-L1 125 steps (s) | SAM ms/step | SAM 125 steps (s) |
+|---|---|---|---|---|
+| `alphafold3` | 506 | 74.8 | 324 | 45.2 |
+| `openbind0` | 507 | 73.5 | 323 | 45.8 |
+| `rosettafold3` | 568 | 80.6 | 360 | 49.3 |
+| `boltz2` | 671 | 92.7 | 429 | 62.3 |
+| `protenix2` | 979 | 143.5 | 604 | 83.4 |
+| `chai1` | 1016 | 137.3 | 613 | 83.4 |
+| `esmfold2_fast` | 1296 | 170.2 | 793 | 99.0 |
+| `mol1` | 1313 | 183.3 | 806 | 112.2 |
+| `opendde` | 1520 | 219.3 | 921 | 126.3 |
+| `esmfold2` | 2050 | 257.5 | 1276 | 163.3 |
+| `intellifold2` | 2282 | 321.7 | 1361 | 184.3 |
 
-ESMFold2 re-featurizes once per step whose hard sequence changed, 107 and 110
-times in these runs; its per-step time includes that cost.
-
-The same search against a ligand target, SAM by CCD code, with a 150-residue
-binder and no MSA:
-
-| Model | ms/step | 125 steps (s) |
-|---|---|---|
-| `openbind0` | 323 | 45.8 |
-| `alphafold3` | 324 | 45.2 |
-| `rosettafold3` | 360 | 49.3 |
-| `boltz2` | 429 | 62.3 |
-| `protenix2` | 604 | 83.4 |
-| `chai1` | 613 | 83.4 |
-| `esmfold2_fast` | 793 | 99.0 |
-| `mol1` | 806 | 112.2 |
-| `opendde` | 921 | 126.3 |
-| `esmfold2` | 1276 | 163.3 |
-| `intellifold2` | 1361 | 184.3 |
-
-A step is cheaper here than against PD-L1 even though the binder is longer,
-because this target carries no MSA. Alignment depth, not token count, dominates
+A step is cheaper against SAM than against PD-L1 even though the binder is
+longer, because SAM carries no MSA. Alignment depth, not token count, dominates
 per-step cost at these sizes.
 
-### Hallucination: against BoltzDesign1
+ESMFold2 re-featurizes once per step whose hard sequence changed, 107 and 110
+times in the PD-L1 runs; its per-step time includes that cost.
 
-BoltzDesign1 run on the same target, binder length, MSA, three-stage schedule and
-optimizer, on the same card, one job at a time:
+### Design search against BoltzDesign1
 
-| Implementation | s/step | 125 steps (s) |
-|---|---|---|
-| BoltzDesign1 (PyTorch) | 1.87 | 254.1 |
-| This project, `boltz2` | 0.67 | 92.7 |
+BoltzDesign1 run on the same targets and binder lengths, with the same MSA,
+three-stage schedule, and optimizer:
 
-2.8x per step, 2.7x over the whole search. BoltzDesign1 folds with Boltz-1 and
-this project with boltz2, so this compares two implementations of the same
-125-step schedule, not the same model. It is an execution timing only and says
-nothing about design quality, binding, or scientific equivalence.
+| Target | BoltzDesign1 (PyTorch) | This project, `boltz2` | Per step | Whole search |
+|---|---|---|---|---|
+| PD-L1 | 1.87 s/step, 254.1 s | 0.67 s/step, 92.7 s | 2.8x | 2.7x |
+| SAM | 1.08 s/step, 135.3 s | 0.43 s/step, 62.3 s | 2.5x | 2.2x |
 
-Each row is a single run rather than a mean over repeats, so it carries no
-run-to-run variance. Hallucination is also not bit-reproducible from a seed: the
-forward pass is deterministic, but gradient reduction order is not, and over 125
-steps that changes the resulting sequence.
+The margin is wider against PD-L1 than against SAM, consistent with alignment
+depth driving per-step cost. BoltzDesign1 folds with Boltz-1 and this project
+with boltz2, so this compares two implementations of the same 125-step schedule,
+not the same model.
 
-The same comparison against a ligand target, SAM by CCD code, with a
-150-residue binder and no MSA:
+### Cost of the three workflows
 
-| Implementation | s/step | 125 steps (s) |
-|---|---|---|
-| BoltzDesign1 (PyTorch) | 1.08 | 135.3 |
-| This project, `boltz2` | 0.43 | 62.3 |
-
-2.5x per step. The margin is wider against PD-L1 than against SAM, which is
-consistent with alignment depth driving per-step cost.
-
-## Cost of the three workflows
-
-PD-L1 as above, `boltz2`, one design over one cycle with two MPNN samples, so
-the only difference is the protocol:
+PD-L1, `boltz2`, one design over one cycle with two MPNN samples, so the only
+difference is the protocol:
 
 | Workflow | Whole run (s) | Of which design search (s) |
 |---|---|---|
@@ -216,46 +195,30 @@ The two cycling workflows do no gradient search. Hallucination's cost is almost
 entirely its 125 steps, and it buys a starting sequence the other two reach by
 masking instead.
 
-## Cycling: against the original JAX implementation
+### Cycling against the original JAX implementation
 
-The `percent_x` cycling workflow against the original ProteinHunters JAX
-backend: same target, binder length, seeds and model (`esmfold2`), one design
-over eight cycles with two MPNN samples, each run alone on the card.
+The `percent_x` workflow against the original ProteinHunters JAX backend: same
+target, binder length, seeds, and model (`esmfold2`), one design over eight
+cycles with two MPNN samples.
 
-PD-L1 with its MSA, 120-residue binder:
+| | PD-L1 original | PD-L1 this project | SAM original | SAM this project |
+|---|---|---|---|---|
+| First fold (s) | 91.5 | 1.7 | 129.5 | 1.2 |
+| Warm fold, median (s) | 1.44 | 1.35 | 1.44 | 0.95 |
+| Whole run (s) | 135.5 | 27.9 | 180.1 | 22.1 |
 
-| | Original (JAX) | This project (native) |
-|---|---|---|
-| First fold (s) | 91.5 | 1.7 |
-| Warm fold, median (s) | 1.44 | 1.35 |
-| Whole run (s) | 135.5 | 27.9 |
-
-The SAM ligand target, 150-residue binder, no MSA:
-
-| | Original (JAX) | This project (native) |
-|---|---|---|
-| First fold (s) | 129.5 | 1.2 |
-| Warm fold, median (s) | 1.44 | 0.95 |
-| Whole run (s) | 180.1 | 22.1 |
-
-Steady state differs by target: 1.07x on PD-L1 but 1.5x on SAM, where the
-native path folds in 0.95 s against 1.44 s. The original takes the same 1.44 s
-on both targets despite SAM being the smaller input, so the native path is the
-one that gets cheaper when the alignment is dropped.
+Steady state differs by target: 1.07x on PD-L1 but 1.5x on SAM, where the native
+path folds in 0.95 s against 1.44 s. The original takes the same 1.44 s on both
+targets despite SAM being the smaller input, so the native path is the one that
+gets cheaper when the alignment is dropped.
 
 On this project's side each cycle shows one slower fold and one faster one
 (1.73 s and 0.95 s on PD-L1, 1.23 s and 0.68 s on SAM): ESMFold2 re-featurizes
-once per cycle and the first fold of the cycle carries that cost. The median
-above is taken over all sixteen folds, so it includes it.
+once per cycle and the first fold of the cycle carries that cost. The medians
+above are taken over all sixteen folds, so they include it.
 
-The original auto-enables `alanine_bias` for a protein-free ligand target and
-this project does not. That biases MPNN sequence choice, not fold cost, so the
-timings stay comparable while the designs are not.
-
-On both targets the whole-run difference is dominated by the first fold, 91.5 s
-against 1.7 s on PD-L1 and 129.5 s against 1.2 s on SAM.
-
-That start-up cost is not fully isolated. It is not weight loading, which takes
+The whole-run difference is dominated by the first fold on both targets. That
+start-up cost is not fully isolated. It is not weight loading, which takes
 4.5 s, and a persistent JAX compilation cache does not remove it: the same run
 took 135.5 s with the cache warm against 137.3 s without. The run log shows
 every Pallas/Triton kernel missing its autotuning cache, and tokamax's
@@ -268,6 +231,11 @@ The warm-fold ratio is the part that generalizes. A longer campaign amortizes
 start-up, so the whole-run figures here, 4.9x on PD-L1 and 8.1x on SAM, narrow
 toward 1.07x and 1.5x as designs and cycles increase. Neither number alone
 describes both regimes.
+
+One asymmetry remains: the original auto-enables `alanine_bias` for a
+protein-free ligand target and this project does not. That biases MPNN sequence
+choice, not fold cost, so the SAM timings stay comparable while the designs are
+not.
 
 ## Check an installation
 
