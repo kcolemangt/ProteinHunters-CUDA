@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,6 +17,15 @@ spec.loader.exec_module(setup)
 
 def git(source, *args):
     return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+
+
+# prepare_native.py clones the pinned source, so these need a real git. Without
+# one they raised FileNotFoundError from inside a fixture, which pytest reports
+# as six errors rather than as "this needs a tool you do not have" - found by
+# running the suite in an Alpine image, which ships no git.
+pytestmark = pytest.mark.skipif(
+    shutil.which("git") is None, reason="git is not installed"
+)
 
 
 @pytest.fixture
