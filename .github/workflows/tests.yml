@@ -39,10 +39,12 @@ jobs:
   # that exposed the original defect here was a loaded machine.
   #
   # A second architecture is the strongest row this matrix can have, because it
-  # varies word size, page size and scheduler alongside the OS. macos-14 was
-  # rejected by this account's runner configuration under the label
-  # macos-14-arm64-us-xl; macos-13 (x86_64) and macos-latest are tried here to
-  # find out whether that was the image or the size label.
+  # varies word size, page size and scheduler alongside the OS. It earned its
+  # place immediately: arm64 found thirteen tests asserting bit-exact float
+  # equality against references recorded on x86.
+  #
+  # macos-13 (x86_64) queues for a long time on this account and may not start;
+  # macos-latest is arm64 and runs, which is the row that matters.
   determinism:
     name: determinism (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}

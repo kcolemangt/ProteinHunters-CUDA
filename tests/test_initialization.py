@@ -26,10 +26,20 @@ def test_percentx_matches_original_seeded_sequences(case):
 
 @pytest.mark.parametrize("alphabet", ["protein", "dna", "rna"])
 @pytest.mark.parametrize("seed", [7, 17, 27])
-def test_gumbel_matches_reference_exactly(alphabet, seed):
+def test_gumbel_matches_the_reference(alphabet, seed):
+    """Seeded, so the same inputs give the same soft sequence every run.
+
+    Not bit-exact across architectures, though, and the name used to claim it
+    was: these float32 references were recorded on x86 and arm64 reproduces
+    them to about 1.4x float32 epsilon. A few ulp of tolerance is the honest
+    form of "reproduces the reference"; anything that actually broke the port
+    moves these values far more than that.
+    """
     with np.load(FIXTURES / "gumbel-reference.npz") as reference:
         actual = gumbel_soft(reference["mask"], seed=seed, scale=0.2, alphabet=alphabet)
-        np.testing.assert_array_equal(actual, reference[f"{alphabet}_{seed}"])
+        np.testing.assert_allclose(
+            actual, reference[f"{alphabet}_{seed}"], rtol=1e-6, atol=1e-7
+        )
         np.testing.assert_allclose(actual.sum(-1), 1, atol=2e-7)
 
 
