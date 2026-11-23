@@ -57,8 +57,12 @@ A binder against PD-L1:
 
 ```sh
 proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 80 \
-  --model boltz2 --workflow percent_x --output runs/example
+  --model boltz2 --output runs/example
 ```
+
+A target, a binder, a model and somewhere to put the result. `percent_x` is the
+default workflow; `--model` stays explicit because the eleven models differ in
+what they support, so choosing one is part of the experiment.
 
 One example per modality - protein, multimer, small molecule, DNA, RNA, cyclic
 peptide, antibody CDR redesign, refining a binder you already have, and each of

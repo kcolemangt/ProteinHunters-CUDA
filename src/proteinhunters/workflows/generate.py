@@ -950,7 +950,13 @@ def build_parser():
     parser.add_argument("--model", required=True)
     parser.add_argument("--backend", choices=("cuda",), default="cuda")
     parser.add_argument(
-        "--workflow", choices=("percent_x", "gumbel", "hallucination"), required=True
+        "--workflow",
+        choices=("percent_x", "gumbel", "hallucination"),
+        default="percent_x",
+        help="design search to run; percent_x is ProteinHunter's X-masking cycle "
+        "and the default. --model stays explicit: the eleven models differ in "
+        "what they support, so picking one is a choice about the experiment "
+        "rather than boilerplate.",
     )
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument(
