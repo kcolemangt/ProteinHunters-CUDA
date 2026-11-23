@@ -43,15 +43,19 @@ jobs:
   # place immediately: arm64 found thirteen tests asserting bit-exact float
   # equality against references recorded on x86.
   #
-  # macos-13 (x86_64) queues for a long time on this account and may not start;
-  # macos-latest is arm64 and runs, which is the row that matters.
+  # macos-13 was tried and removed: it is the last x86_64 macOS image and
+  # GitHub has retired it, so the label maps to no capacity - four such jobs sat
+  # queued for 53 minutes and never started, which is worse than absent, because
+  # a job that never starts keeps the whole run from ever concluding. Every
+  # GitHub-hosted macOS runner is arm64 now, so macos-latest is the architecture
+  # row, and it is the one that found the float-equality defect.
   determinism:
     name: determinism (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, macos-13, macos-latest]
+        os: [ubuntu-22.04, ubuntu-24.04, macos-latest]
         python: ['3.9', '3.12']
         exclude:
           # setup-python has no 3.9 build for arm64 macOS runners.
