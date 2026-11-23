@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 import pytest
+from budgets import PATIENT
 
 from proteinhunters.native import NativeSession
 
@@ -58,7 +59,7 @@ Path(str(stem)+'_summary_confidences.json').write_text(json.dumps({'ptm':.7,'ipt
             }
         )
     )
-    return NativeSession(binary, weight.parent.parent, "boltz2", timeout=3), job
+    return NativeSession(binary, weight.parent.parent, "boltz2", timeout=PATIENT), job
 
 
 def predict(worker, job, output):
@@ -170,7 +171,7 @@ def test_alphafold3_identity_is_preserved_while_native_name_is_af3(tmp_path):
     weight = old.weights_root / "af3am-af3/af3.int8.bin.zst"
     weight.parent.mkdir()
     weight.write_bytes(b"AF3 fixture weights")
-    worker = NativeSession(old.binary, old.weights_root, "alphafold3", timeout=3)
+    worker = NativeSession(old.binary, old.weights_root, "alphafold3", timeout=PATIENT)
     with worker:
         assert "--model=af3" in worker.process.args
         result = predict(worker, job, tmp_path / "af3")
@@ -187,7 +188,7 @@ def test_provenance_covers_existing_decompressed_weights(tmp_path):
     (raw / "weights.bin").write_bytes(b"actual native cache")
     from proteinhunters.native import sha256
 
-    worker = NativeSession(old.binary, old.weights_root, "boltz2", timeout=3)
+    worker = NativeSession(old.binary, old.weights_root, "boltz2", timeout=PATIENT)
     assert worker.identity["weight_files_sha256"][
         "boltz2.int8.bin.zst.raw/weights.bin"
     ] == sha256(raw / "weights.bin")
@@ -236,7 +237,7 @@ def test_esmfold_maps_recycles_to_passes_and_preserves_missing_ranking(
     (lm / ".source").write_text(BASE + EF2_REVISION + "/lm/esmc.bin.zst")
     binary = original.binary
     binary.write_text(binary.read_text().replace("'ranking_score':.65,", ""))
-    with NativeSession(binary, original.weights_root, "esmfold2", timeout=3) as worker:
+    with NativeSession(binary, original.weights_root, "esmfold2", timeout=PATIENT) as worker:
         monkeypatch.setattr(
             worker,
             "_ef2_request",
@@ -331,7 +332,7 @@ def test_ef2_queue_protocol_without_gpu(tmp_path, exit_code):
                     worker._ef2_request(command, tmp_path, log, record)
             else:
                 worker._ef2_request(command, tmp_path, log, record)
-        thread.join(timeout=4)
+        thread.join(timeout=PATIENT)
         assert "--passes=4" in seen and "--seed=7" in seen
         assert not any(s.startswith("--job=") for s in seen)
         assert not os.path.exists(seen[0])

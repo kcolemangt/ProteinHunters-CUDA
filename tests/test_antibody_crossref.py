@@ -9,10 +9,19 @@ drift in ours fails here against a named counterpart rather than in a design run
 """
 
 import pytest
+from antibodies import (
+    ANARCI_USABLE,
+    GERMINAL_NB,
+    GERMINAL_NB_CDRS,
+    GERMINAL_SCFV,
+    GERMINAL_SCFV_DECLARED,
+    TRASTUZUMAB_VH,
+    TRASTUZUMAB_VL,
+    needs_anarci,
+)
 
 from proteinhunters.antibody import (
     SCHEMES,
-    anarci_available,
     cdr_bounds,
     detect_cdr_positions,
     numbering_for,
@@ -90,24 +99,6 @@ def test_martin_reuses_the_chothia_loops():
 # Germinal never numbers at runtime: the framework is fixed, so the layout is
 # arithmetic over declared lengths. That makes it an independent statement of
 # where the loops are, arrived at without ANARCI in the loop.
-GERMINAL_NB = (
-    "QVQLVESGGGLVQPGGSLRLSCAASGGSEYSYSTFSLGWFRQAPGQGLEAVAAIASMGGLTYYADSVKGRFT"
-    "ISRDNSKNTLYLQMNSLRAEDTAVYYCAAVRGYFMRLPSSHNFRYWGQGTLVTVSSRGR"
-)
-GERMINAL_NB_CDRS = "26-36,54-61,100-117"
-
-
-def _anarci_usable():
-    if not anarci_available():
-        return False
-    return bool(detect_cdr_positions(GERMINAL_NB, scheme="imgt")[0])
-
-
-needs_anarci = pytest.mark.skipif(
-    not _anarci_usable(),
-    reason="ANARCI is unavailable or cannot run (HMMER's hmmscan missing)",
-)
-
 
 @needs_anarci
 def test_imgt_detection_reproduces_germinals_declared_nanobody_layout():
@@ -126,13 +117,6 @@ def test_imgt_detection_reproduces_germinals_declared_nanobody_layout():
 # preliminary, and its lengths say how many residues to design rather than
 # claiming an IMGT boundary, so this records the divergence rather than judging
 # it. It is pinned because a silent change on either side should be visible.
-GERMINAL_SCFV = (
-    "EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTISA"
-    "DTSKNTAYLQMNSLRAEDTAVYYCSRWGGDGFYAMDYWGQGTLVTVSSAGGGGSGGGGSGGGSDIQMTQSPS"
-    "SLSASVGDRVTITCRASQDVNTAVAWYQQKPGKAPKLLIYSASFLYSGVPSRFSGSRSGTDFTLTISSLQPE"
-    "DFATYYCQQHYTTPPTFGQGTKVEIK"
-)
-GERMINAL_SCFV_DECLARED = ["26-33", "51-58", "97-109", "162-167", "185-190", "224-232"]
 LIGHT_CDR2 = 4
 
 
@@ -161,18 +145,10 @@ except Exception:  # pragma: no cover - AbNumber is an optional dev dependency
     _AbChain = None
 
 needs_abnumber = pytest.mark.skipif(
-    _AbChain is None or not _anarci_usable(),
+    _AbChain is None or not ANARCI_USABLE,
     reason="AbNumber (or a usable ANARCI) is not installed",
 )
 
-TRASTUZUMAB_VH = (
-    "EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTIS"
-    "ADTSKNTAYLQMNSLRAEDTAVYYCSRWGGDGFYAMDYWGQGTLVTVSS"
-)
-TRASTUZUMAB_VL = (
-    "DIQMTQSPSSLSASVGDRVTITCRASQDVNTAVAWYQQKPGKAPKLLIYSASFLYSGVPSRFSGSRSGTDF"
-    "TLTISSLQPEDFATYYCQQHYTTPPTFGQGTKVEIK"
-)
 LIVE_SEQUENCES = {
     "germinal_nb": GERMINAL_NB,
     "trastuzumab_vh": TRASTUZUMAB_VH,

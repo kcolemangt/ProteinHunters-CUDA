@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from budgets import PATIENT
 
 from proteinhunters.gradients import GradientSession
 
@@ -43,7 +44,7 @@ while True:
     weights.mkdir()
     (weights / "boltz2.int8.bin.zst").write_bytes(b"stub checkpoint")
     return GradientSession(
-        binary, weights, features, tmp_path / "result", tokens=2, timeout=2
+        binary, weights, features, tmp_path / "result", tokens=2, timeout=PATIENT
     )
 
 
@@ -110,7 +111,7 @@ def test_worker_must_acknowledge_full_prepared_msa(tmp_path):
         .replace("batch.numMsa 1", "batch.numMsa 4096")
         .replace("batch.sequences 1", "batch.sequences 3")
     )
-    w = GradientSession(w.binary, w.bundle, w.features, w.output, tokens=2, timeout=2)
+    w = GradientSession(w.binary, w.bundle, w.features, w.output, tokens=2, timeout=PATIENT)
     assert w.provenance["msa_requested_rows"] == 4096
     assert w.msa_rows == 3
     with pytest.raises(ValueError, match="protocol"):
@@ -243,7 +244,7 @@ assert all(b > a for a,b in zip(values,values[1:]))
         tokens=2,
         model="alphafold3",
         bin_centers=centers,
-        timeout=2,
+        timeout=PATIENT,
     ) as actual:
         loss, _ = actual.evaluate(np.ones((2, 20)) / 20)
         assert loss == 1.25

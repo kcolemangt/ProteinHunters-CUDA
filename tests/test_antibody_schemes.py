@@ -6,36 +6,22 @@ installed and check that each scheme selects a loop rather than framework.
 """
 
 import pytest
+from antibodies import (
+    FRAMEWORK_4,
+    LINKER,
+    TRASTUZUMAB_KABAT,
+    TRASTUZUMAB_SCFV,
+    VHH,
+    needs_anarci,
+)
 
 from proteinhunters.antibody import (
     IMGT_CDRS,
     SCHEME_CDRS,
     SCHEMES,
-    anarci_available,
     cdr_bounds,
     detect_cdr_positions,
 )
-
-# The VHH shipped in examples/run_proteinhunters.py.
-VHH = (
-    "MEVQLVESGGGLVQPGGSLRLSCAASGRTFSYNPMGWFRQAPGKGRELVAAISRTGGSTYYPDSVEGRFTI"
-    "SRDNAKRMVYLQMNSLRAEDTAVYYCAAAGVRAEDGRVRTLPSEYTFWGQGTQVTVSSLEHHHHHH"
-)
-# Framework 4 of that VHH. A scheme read against the wrong table lands here.
-FRAMEWORK_4 = "WGQGTQVTVSS"
-
-def _anarci_usable():
-    """Importable is not enough: ANARCI shells out to HMMER's `hmmscan`."""
-    if not anarci_available():
-        return False, "ANARCI is not installed"
-    detected, why = detect_cdr_positions(VHH, scheme="imgt")
-    if not detected:
-        return False, f"ANARCI is installed but not usable: {why}"
-    return True, ""
-
-
-_USABLE, _WHY = _anarci_usable()
-needs_anarci = pytest.mark.skipif(not _USABLE, reason=_WHY)
 
 
 def test_every_offered_scheme_has_a_table_for_both_chain_types():
@@ -90,51 +76,29 @@ def test_every_scheme_finds_the_cdr3_inside_the_junction(scheme):
     assert cys < cdr3[0] <= cdr3[1] <= trp
 
 
-# Trastuzumab, whose CDRs are published, so this is ground truth from outside
-# this project rather than a value recorded from its own output.
-TRAST_VH = (
-    "EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTIS"
-    "ADTSKNTAYLQMNSLRAEDTAVYYCSRWGGDGFYAMDYWGQGTLVTVSS"
-)
-TRAST_VL = (
-    "DIQMTQSPSSLSASVGDRVTITCRASQDVNTAVAWYQQKPGKAPKLLIYSASFLYSGVPSRFSGSRSGTDF"
-    "TLTISSLQPEDFATYYCQQHYTTPPTFGQGTKVEIK"
-)
-LINKER = "GGGGSGGGGSGGGGS"
-TRAST_SCFV = TRAST_VH + LINKER + TRAST_VL
-
-TRAST_KABAT = [
-    "DTYIH",
-    "RIYPTNGYTRYADSVKG",
-    "WGGDGFYAMDY",
-    "RASQDVNTAVA",
-    "SASFLYS",
-    "QQHYTTPPT",
-]
-
 
 @needs_anarci
 def test_kabat_cdrs_of_trastuzumab_match_the_published_ones():
     """The light-chain rows of the table, against a reference outside this repo."""
-    detected, info = detect_cdr_positions(TRAST_SCFV, scheme="kabat")
+    detected, info = detect_cdr_positions(TRASTUZUMAB_SCFV, scheme="kabat")
     assert detected, info
     spans = [
-        TRAST_SCFV[int(a) - 1 : int(b)]
+        TRASTUZUMAB_SCFV[int(a) - 1 : int(b)]
         for a, b in (span.split("-") for span in detected.split(","))
     ]
-    assert spans == TRAST_KABAT
+    assert spans == TRASTUZUMAB_KABAT
 
 
 @needs_anarci
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_an_scfv_puts_no_loop_in_the_linker(scheme):
     """The light domain is offset past the linker, so its CDRs must clear it."""
-    detected, info = detect_cdr_positions(TRAST_SCFV, scheme=scheme)
+    detected, info = detect_cdr_positions(TRASTUZUMAB_SCFV, scheme=scheme)
     assert detected, info
     assert info["kind"] == "scfv" and info["domains"] == 2
     for span in detected.split(","):
         start, end = (int(part) for part in span.split("-"))
-        assert LINKER[:5] not in TRAST_SCFV[start - 1 : end]
+        assert LINKER[:5] not in TRASTUZUMAB_SCFV[start - 1 : end]
 
 
 @needs_anarci

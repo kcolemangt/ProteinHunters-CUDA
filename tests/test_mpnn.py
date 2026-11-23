@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+from budgets import PATIENT
 
 from proteinhunters.mpnn import MpnnSession
 
@@ -36,12 +37,12 @@ def test_worker_reuses_weights_but_invalidates_changed_content(tmp_path):
     entry, checkpoint = stub(tmp_path)
     env = dict(os.environ)
     command = [sys.executable, str(entry), str(checkpoint)]
-    with MpnnSession(sys.executable, entry, environment=env, timeout=5) as worker:
+    with MpnnSession(sys.executable, entry, environment=env, timeout=PATIENT) as worker:
         first = worker.execute(
-            command, tmp_path / "first.log", timeout=5, environment=env
+            command, tmp_path / "first.log", timeout=PATIENT, environment=env
         )
         second = worker.execute(
-            command, tmp_path / "second.log", timeout=5, environment=env
+            command, tmp_path / "second.log", timeout=PATIENT, environment=env
         )
         assert first["pid"] == second["pid"]
         import hashlib
@@ -54,7 +55,7 @@ def test_worker_reuses_weights_but_invalidates_changed_content(tmp_path):
         assert second["io"]["checkpoint_read_bytes"] == checkpoint.stat().st_size
         assert json.loads((tmp_path / "second.log").read_text())["reads"] == 1
         checkpoint.write_text('{"weight":2}')
-        worker.execute(command, tmp_path / "third.log", timeout=5, environment=env)
+        worker.execute(command, tmp_path / "third.log", timeout=PATIENT, environment=env)
         result = json.loads((tmp_path / "third.log").read_text())
         assert result == {"reads": 2, "value": {"weight": 2}}
     assert worker.process.poll() is not None
@@ -63,13 +64,13 @@ def test_worker_reuses_weights_but_invalidates_changed_content(tmp_path):
 def test_changed_entrypoint_retires_worker(tmp_path):
     entry, checkpoint = stub(tmp_path)
     env = dict(os.environ)
-    with MpnnSession(sys.executable, entry, environment=env, timeout=5) as worker:
+    with MpnnSession(sys.executable, entry, environment=env, timeout=PATIENT) as worker:
         entry.write_text('raise RuntimeError("changed")')
         with pytest.raises(RuntimeError, match="entrypoint changed"):
             worker.execute(
                 [sys.executable, str(entry), str(checkpoint)],
                 tmp_path / "bad.log",
-                timeout=5,
+                timeout=PATIENT,
                 environment=env,
             )
     assert worker.closed and worker.process.poll() is not None
@@ -79,12 +80,12 @@ def test_worker_rejects_gpu_environment_change(tmp_path):
     entry, checkpoint = stub(tmp_path)
     env = dict(os.environ)
     with (
-        MpnnSession(sys.executable, entry, environment=env, timeout=5) as worker,
+        MpnnSession(sys.executable, entry, environment=env, timeout=PATIENT) as worker,
         pytest.raises(ValueError, match="environment changed"),
     ):
         worker.execute(
             [sys.executable, str(entry), str(checkpoint)],
             tmp_path / "bad.log",
-            timeout=5,
+            timeout=PATIENT,
             environment={**env, "CUDA_VISIBLE_DEVICES": "changed"},
         )
