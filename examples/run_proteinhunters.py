@@ -95,7 +95,7 @@ EXAMPLES = {
     #
     #    The ranges are spelled out so this runs anywhere. With ANARCI
     #    installed, drop --cdr-positions and it numbers the chain and finds
-    #    them itself (IMGT by default, --cdr-scheme to change it); without
+    #    them itself (IMGT by default, --cdr-definition to change it); without
     #    ANARCI the CLI asks for the ranges rather than guessing. These three
     #    are the IMGT loops of the VHH above, 1-based and inclusive.
     "antibody_cdr": f"""

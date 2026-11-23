@@ -36,13 +36,30 @@ are preserved through optimization and redesign. Automatic CDR detection is opti
 and requires an ANARCI installation; explicit ranges do not.
 
 Omit `--cdr-positions` and ANARCI numbers the chain and returns the loops as
-sequence indices, printed before the run starts. `--cdr-scheme` selects the
-numbering: `imgt` (default), `kabat`, `chothia` or `martin`. The scheme changes
-which residues are loop - on the same VHH, IMGT gives an eight-residue CDR1 and
-Kabat a five-residue one with a seventeen-residue CDR2 - so it is a design choice,
-not a formatting one. ANARCI runs `hmmscan`, so HMMER must be on `PATH`; when it
-is absent, or the sequence is not recognised as an antibody domain, the run stops
-with the reason rather than guessing ranges.
+sequence indices, printed before the run starts. `--cdr-definition` selects which
+CDR definition is applied: `imgt` (default), `kabat`, `chothia`, `martin` or
+`north`. `--cdr-scheme` is accepted as the former name of the same flag.
+
+The definitions disagree about where a loop ends, and the choice decides which
+residues are redesigned, so it is a design choice rather than a formatting one.
+On trastuzumab's heavy chain, CDR1 is `GFNIKDTY` under IMGT, `DTYIH` under Kabat,
+`GFNIKDT` under Chothia and `AASGFNIKDTYIH` under North. North is drawn from
+structural contacts rather than sequence variability, which makes its loops the
+widest; that is usually what interface work wants.
+
+A definition is written in a numbering, which is not always its own name: North's
+boundaries are Chothia positions, so detection numbers in Chothia and cuts with
+the North table. Everything else is read in the numbering it is named for. The
+ranges returned are sequence indices either way, so the numbering is an internal
+step and never reaches the command line.
+
+ANARCI itself publishes no CDR boundaries - it numbers only - so these tables are
+this project's own. They are checked against AbNumber and RFantibody, and against
+Germinal's declared nanobody layout, in `tests/test_antibody_crossref.py`.
+
+ANARCI runs `hmmscan`, so HMMER must be on `PATH`; when it is absent, or the
+sequence is not recognised as an antibody domain, the run stops with the reason
+rather than guessing ranges.
 Antibody auto-selection requires `abmpnn.pt` in LigandMPNN's `model_params/` directory.
 Supply that checkpoint separately, or explicitly select a checkpoint installed by
 setup with `--mpnn-model soluble_mpnn`.

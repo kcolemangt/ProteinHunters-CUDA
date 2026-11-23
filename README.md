@@ -75,7 +75,8 @@ proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 20 \
 
 # Antibody CDR redesign. The framework is held; only the loops are redesigned.
 # With ANARCI installed, drop --cdr-positions and the chain is numbered for you
-# (--cdr-scheme imgt|kabat|chothia|martin, default imgt).
+# (--cdr-definition imgt|kabat|chothia|martin|north, default imgt - the
+# definitions disagree about where a loop ends, so it picks what is redesigned).
 proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK \
   --binder-seq MEVQLVESGGG...LEHHHHHH --binder-type antibody \
   --cdr-positions 27-34,52-59,98-118 \

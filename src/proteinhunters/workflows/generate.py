@@ -993,14 +993,20 @@ def build_parser():
     )
     parser.add_argument("--cdr-positions", "--cdr_positions")
     parser.add_argument(
+        "--cdr-definition",
+        "--cdr_definition",
         "--cdr-scheme",
         "--cdr_scheme",
+        dest="cdr_definition",
         default="imgt",
         choices=ANTIBODY_SCHEMES,
-        help="numbering scheme for ANARCI auto-detection when "
-        "--cdr-positions is omitted (default imgt). Each scheme draws the "
-        "loops differently: imgt and chothia give a short CDR1, kabat a "
-        "longer CDR2",
+        help="which CDR definition ANARCI auto-detection applies when "
+        "--cdr-positions is omitted (default imgt). Definitions disagree about "
+        "where a loop ends: on the same chain imgt gives an eight-residue CDR1, "
+        "kabat a five-residue one with a seventeen-residue CDR2, and north "
+        "wider loops drawn from structural contacts. This picks which residues "
+        "are redesigned, so it is a design choice. --cdr-scheme is accepted as "
+        "the former name",
     )
     parser.add_argument("--cdr-percent-x", "--cdr_percent_X", type=float, default=100)
     parser.add_argument("--gumbel-scale", type=float)
@@ -1485,7 +1491,8 @@ def main(argv=None):
     if args.binder_type == "antibody":
         if not args.cdr_positions:
             detected, info = detect_cdr_positions(
-                template["sequences"][0]["protein"]["sequence"], scheme=args.cdr_scheme
+                template["sequences"][0]["protein"]["sequence"],
+                scheme=args.cdr_definition,
             )
             if not detected:
                 parser.error(
@@ -1493,7 +1500,8 @@ def main(argv=None):
                 )
             args.cdr_positions = detected
             print(
-                f"[generate] ANARCI {args.cdr_scheme}: --cdr-positions {detected} "
+                f"[generate] ANARCI {info.get('numbering')} numbering, "
+                f"{info.get('definition')} CDRs: --cdr-positions {detected} "
                 f"({info.get('chain_type')}, {info.get('species')})",
                 flush=True,
             )

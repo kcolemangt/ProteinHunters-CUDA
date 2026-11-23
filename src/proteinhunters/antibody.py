@@ -20,9 +20,26 @@ SCHEME_CDRS = {
     },
     "chothia": {"H": _CHOTHIA_HEAVY, "L": _KABAT_LIGHT},
     "martin": {"H": _CHOTHIA_HEAVY, "L": _KABAT_LIGHT},
+    # North et al. 2011, drawn from structural contacts rather than sequence
+    # variability, so the loops are wider than Chothia's on the heavy chain.
+    # Defined in Chothia numbering - see NUMBERING_FOR.
+    "north": {
+        "H": (("CDR1", 23, 35), ("CDR2", 50, 58), ("CDR3", 93, 102)),
+        "L": (("CDR1", 24, 34), ("CDR2", 49, 56), ("CDR3", 89, 97)),
+    },
 }
 
 SCHEMES = tuple(SCHEME_CDRS)
+
+# A CDR definition is written in some numbering, which is not always its own
+# name: North's boundaries are Chothia positions. Everything else is read in the
+# numbering it is named for.
+NUMBERING_FOR = {"north": "chothia"}
+
+
+def numbering_for(definition):
+    """The numbering ANARCI must produce for this CDR definition to be read in."""
+    return NUMBERING_FOR.get(definition, definition)
 
 
 def cdr_bounds(scheme, chain_type):
@@ -104,6 +121,11 @@ def detect_domains(sequence, scheme="imgt"):
     Each domain is {'chain_type', 'species', 'cdrs': {'CDR1': (a, b), ...}, 'residues'}.
     Chain type is ANARCI's 'H', 'K' or 'L', which is what the upstream chain-prefixed
     keys (`H_CDR1`, `K_CDR3`) are built from.
+
+    `scheme` is the CDR DEFINITION. ANARCI is asked for whichever numbering that
+    definition is written in, which is the definition's own name except for
+    'north', written in Chothia positions. The spans returned are sequence
+    indices either way, so the numbering never reaches the caller.
     """
     if scheme not in SCHEME_CDRS:
         return [], (
@@ -113,7 +135,7 @@ def detect_domains(sequence, scheme="imgt"):
     if not anarci_available():
         return [], "ANARCI is not importable in this environment"
     try:
-        found = _domains(sequence, scheme)
+        found = _domains(sequence, numbering_for(scheme))
     except Exception as error:
         return [], f"ANARCI failed: {error}"
     if not found:
@@ -172,6 +194,8 @@ def detect_cdr_positions(sequence, scheme="imgt"):
     spans = [domain["cdrs"][name] for domain in domains for name in CDR_NAMES]
     info = {
         "scheme": scheme,
+        "definition": scheme,
+        "numbering": numbering_for(scheme),
         "kind": domain_kind(domains),
         "domains": len(domains),
         "chain_type": domains[0]["chain_type"],

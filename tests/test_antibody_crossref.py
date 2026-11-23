@@ -10,7 +10,13 @@ drift in ours fails here against a named counterpart rather than in a design run
 
 import pytest
 
-from proteinhunters.antibody import anarci_available, cdr_bounds, detect_cdr_positions
+from proteinhunters.antibody import (
+    SCHEMES,
+    anarci_available,
+    cdr_bounds,
+    detect_cdr_positions,
+    numbering_for,
+)
 
 # AbNumber, abnumber/common.py SCHEME_BORDERS. Published there as start
 # coordinates (CDR1, FR2, CDR2, FR3, CDR3, FR4, end); converted to the inclusive
@@ -23,6 +29,8 @@ ABNUMBER = {
     ("kabat", "L"): ((24, 34), (50, 56), (89, 97)),
     ("chothia", "H"): ((26, 32), (52, 56), (95, 102)),
     ("chothia", "L"): ((24, 34), (50, 56), (89, 97)),
+    ("north", "H"): ((23, 35), (50, 58), (93, 102)),
+    ("north", "L"): ((24, 34), (49, 56), (89, 97)),
 }
 
 # RFantibody, scripts/util/chothia2HLT.py get_cdr_ranges(). Chothia only.
@@ -44,6 +52,26 @@ def test_boundaries_agree_with_abnumber(key):
 @pytest.mark.parametrize("key", sorted(RFANTIBODY_CHOTHIA))
 def test_chothia_boundaries_agree_with_rfantibody(key):
     assert _ours(*key) == RFANTIBODY_CHOTHIA[key]
+
+
+def test_north_is_read_in_chothia_numbering_and_the_rest_in_their_own():
+    """A definition is written in some numbering, not always its own name.
+
+    AbNumber renumbers to `cdr_definition` before cutting, mapping north onto
+    chothia (abnumber/chain.py: `scheme=... if ... != 'north' else 'chothia'`).
+    """
+    assert numbering_for("north") == "chothia"
+    for definition in SCHEMES:
+        if definition != "north":
+            assert numbering_for(definition) == definition
+
+
+def test_north_heavy_loops_are_wider_than_chothia():
+    """North is drawn from structural contacts, so it takes in more residues."""
+    for name in range(3):
+        north, chothia = _ours("north", "H")[name], _ours("chothia", "H")[name]
+        assert north[0] <= chothia[0] and north[1] >= chothia[1]
+    assert _ours("north", "H") != _ours("chothia", "H")
 
 
 def test_martin_reuses_the_chothia_loops():
@@ -119,3 +147,54 @@ def test_scfv_agrees_with_germinal_except_the_light_chain_cdr2():
             assert theirs == "185-190"
         else:
             assert mine == theirs
+
+
+# ---------------------------------------------------------------------------
+# Live agreement, when AbNumber itself is installed. The tables above are the
+# portable check; this one runs their code against ours on real sequences, so a
+# difference in how the boundaries are APPLIED - insertion handling, chain-type
+# dispatch, the renumbering north needs - fails here too.
+
+try:
+    from abnumber import Chain as _AbChain
+except Exception:  # pragma: no cover - AbNumber is an optional dev dependency
+    _AbChain = None
+
+needs_abnumber = pytest.mark.skipif(
+    _AbChain is None or not _anarci_usable(),
+    reason="AbNumber (or a usable ANARCI) is not installed",
+)
+
+TRASTUZUMAB_VH = (
+    "EVQLVESGGGLVQPGGSLRLSCAASGFNIKDTYIHWVRQAPGKGLEWVARIYPTNGYTRYADSVKGRFTIS"
+    "ADTSKNTAYLQMNSLRAEDTAVYYCSRWGGDGFYAMDYWGQGTLVTVSS"
+)
+TRASTUZUMAB_VL = (
+    "DIQMTQSPSSLSASVGDRVTITCRASQDVNTAVAWYQQKPGKAPKLLIYSASFLYSGVPSRFSGSRSGTDF"
+    "TLTISSLQPEDFATYYCQQHYTTPPTFGQGTKVEIK"
+)
+LIVE_SEQUENCES = {
+    "germinal_nb": GERMINAL_NB,
+    "trastuzumab_vh": TRASTUZUMAB_VH,
+    "trastuzumab_vl": TRASTUZUMAB_VL,
+}
+# martin has no AbNumber counterpart; see test_martin_reuses_the_chothia_loops.
+LIVE_DEFINITIONS = [d for d in SCHEMES if d != "martin"]
+
+
+@needs_abnumber
+@pytest.mark.parametrize("name", sorted(LIVE_SEQUENCES))
+@pytest.mark.parametrize("definition", LIVE_DEFINITIONS)
+def test_detection_matches_abnumber_on_real_sequences(name, definition):
+    sequence = LIVE_SEQUENCES[name]
+    chain = _AbChain(
+        sequence, scheme=numbering_for(definition), cdr_definition=definition
+    )
+    theirs = [chain.cdr1_seq, chain.cdr2_seq, chain.cdr3_seq]
+
+    detected, _info = detect_cdr_positions(sequence, scheme=definition)
+    ours = [
+        sequence[int(start) - 1 : int(end)]
+        for start, end in (span.split("-") for span in detected.split(","))
+    ]
+    assert ours == theirs
