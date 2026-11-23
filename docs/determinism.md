@@ -131,3 +131,27 @@ than by reading it:
 A guard that has not been attacked is not known to work. When adding one, plant
 the thing it is supposed to catch, watch it fail, then restore - and prefer a
 rule that matches on grammar over one that matches on position.
+
+## A de-flaked test must still fail for its own reason
+
+Widening a timeout or a float tolerance to stop a test flaking can also stop it
+testing anything. The check is to break the product the test covers and confirm
+the test still fails. Every fix listed above was put through this:
+
+| fix | product defect injected | result |
+|---|---|---|
+| stalled-response split | response timeout removed | hangs - a hang is not a pass |
+| startup-timeout bound | `start()` made to block for an hour | fails |
+| layout fixture | resolver returns nothing | 4 fail |
+| ef2 server deadline | job path leaked into the request; `--passes` dropped; atomic rename removed | fails on each |
+| float tolerance | rng seed shifted by one | 11 fail |
+| git skip | tree verification weakened | fails rather than skips |
+| completion test | worker reply discarded | fails |
+
+Two notes on method. Aim the injection at what the test actually claims: the
+first attempt here renamed `--job=` in the product and concluded the ef2 test was
+vacuous, when that test asserts the flag is *absent* from the request, so the
+rename never violated it. And restore in a `finally` - an earlier harness here
+raised on a hang before restoring and left product code mutated, which
+`git status` caught straight away but which would have been committed by a less
+careful next step.
