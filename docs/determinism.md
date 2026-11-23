@@ -140,10 +140,10 @@ the test still fails. Every fix listed above was put through this:
 
 | fix | product defect injected | result |
 |---|---|---|
-| stalled-response split | response timeout removed | hangs - a hang is not a pass |
+| stalled-response split | response timeout removed | hangs, which is not a pass |
 | startup-timeout bound | `start()` made to block for an hour | fails |
 | layout fixture | resolver returns nothing | 4 fail |
-| ef2 server deadline | job path leaked into the request; `--passes` dropped; atomic rename removed | fails on each |
+| ef2 server deadline | leaked job path; dropped `--passes`; no atomic rename | fails on each |
 | float tolerance | rng seed shifted by one | 11 fail |
 | git skip | tree verification weakened | fails rather than skips |
 | completion test | worker reply discarded | fails |
