@@ -264,36 +264,54 @@ masking instead.
 
 `percent_x` is ProteinHunter's algorithm, so the reference point is ProteinHunter
 itself. Its `boltz_ph` design loop against this project's `percent_x`, both on
-Boltz-2, against PD-L1 with a 20-residue binder: one design, eight cycles, two
-MPNN samples, `percent_X` 70, MPNN seed 111, three recycles, no MSA on either
-side and no cross-validation on either side.
+Boltz-2, against PD-L1: one design, eight cycles, two MPNN samples per cycle,
+`percent_X` 70, MPNN seed 111, three recycles, no MSA on either side and no
+cross-validation on either side. Two binder lengths.
 
-| | ProteinHunter | This project |
+| | 20-mer PH | 20-mer here | 120-mer PH | 120-mer here |
+|---|---|---|---|---|
+| Before the first cycle (s) | 60.9 | 3.2 | 112.7 | 3.4 |
+| Cycle, median (s) | 122.1 | 1.93 | 347.7 | 2.10 |
+| Eight cycles (s) | 973.2 | 16.8 | 2555.9 | 18.3 |
+| Whole run (s) | 1036.2 | 20.0 | 2671.3 | 21.7 |
+| Best ipTM reached | 0.92 | 0.92 | 0.94 | 0.94 |
+
+Per cycle, 63x at 20 residues and 165x at 120; end to end, 52x and 123x. The gap
+widens with length because ProteinHunter's cycle grows about 2.8x between the two
+while this project's grows about 1.1x. Both sides reach the same ipTM at both
+lengths, so the speed is not bought with design quality; the sequences differ,
+and nothing here says either is the better binder.
+
+The cycle is the unit that compares cleanly: both run one MPNN call per cycle
+asking for two sequences, then fold each, so each side does 16 holo folds. MPNN
+is not what separates them. This project spends 0.10 s per cycle on it at 20
+residues and 0.17 s at 120; ProteinHunter spends about 6.2 s per cycle between
+the cycle opening and its first fold at 120 residues. Folding is the rest.
+
+Per holo fold this project is bimodal, two folds per cycle, one of each:
+
+| Binder | Faster fold (s) | Slower fold (s) |
 |---|---|---|
-| Before the first cycle (s) | 60.9 | 3.2 |
-| Cycle, median (s) | 122.1 | 1.93 |
-| Eight cycles (s) | 973.2 | 16.8 |
-| Whole run (s) | 1036.2 | 20.0 |
-| Best ipTM reached | 0.92 | 0.92 |
+| 20 residues | 0.74 | 1.24 |
+| 120 residues | 1.01 | 1.81 |
 
-63x per cycle, 58x over the eight cycles, 52x end to end. Both sides reach ipTM
-0.92, so the speed is not bought with design quality; the sequences differ, and
-nothing here says either is the better binder.
+A median over the mixed set describes neither, which is why the modes are split
+here. ProteinHunter does not time individual folds in its log, so no per-fold
+ratio is quoted.
 
-The cycle is the unit that compares cleanly: both run two MPNN samples per cycle
-and fold each. ProteinHunter runs an apo pass per sample with no switch to turn
-it off, so this project was run with `--apo-check` on to match, which makes these
-numbers slower than the `--no-apo-check` figures elsewhere on this page. The
-match is close rather than exact: ProteinHunter apo-checked 12 of its 16 samples
-and this project 9 of 16, since it only apo-checks a candidate that already
-passed its quality gate.
+The apo pass is where the match is imperfect, and it does not hold equally at
+both lengths. ProteinHunter runs one per sample with no switch to turn it off, so
+this project was run with `--apo-check` on, which makes these numbers slower than
+the `--no-apo-check` figures elsewhere on this page. It apo-checks only a
+candidate that already passed its quality gate: at 20 residues that fired 9 times
+against ProteinHunter's 12, but at 120 residues it never fired, so that run did 16
+folds against ProteinHunter's 27. Crediting this project with the 11 missing apo
+folds at its own measured fold cost adds roughly 11 s to a 21.7 s run, which
+leaves the comparison in the same order of magnitude but makes the 120-residue
+ratios an upper bound rather than a matched measurement.
 
-Per holo fold this project's median is 0.99 s. ProteinHunter's folds are not
-separately timed in its log, so the per-cycle figure is the honest comparison and
-the per-fold ratio is not quoted.
-
-One run per side, one target, one binder length, one backend. The ratio is large
-enough that run-to-run variation does not threaten it, but it is not a sweep.
+One run per side per length, one target, one backend. The ratios are large enough
+that run-to-run variation does not threaten them, but this is not a sweep.
 
 ### Cycling against the JAX ESMFold2 reference
 

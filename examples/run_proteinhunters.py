@@ -38,6 +38,8 @@ VHH = (
     "MEVQLVESGGGLVQPGGSLRLSCAASGRTFSYNPMGWFRQAPGKGRELVAAISRTGGSTYYPDSVEGRFTI"
     "SRDNAKRMVYLQMNSLRAEDTAVYYCAAAGVRAEDGRVRTLPSEYTFWGQGTQVTVSSLEHHHHHH"
 )
+# IMGT CDR1/2/3 of the VHH above: GRTFSYNPMG, ISRTGGST, AGVRAEDGRVRTLPSEYTF.
+CDR_POSITIONS = "27-36,52-59,100-118"
 DNA = "ATGCATGCATGCATGCATGC"
 RNA = "AUGCAUGCAUGCAUGCAUGC"
 
@@ -87,11 +89,17 @@ EXAMPLES = {
           --output {OUT}/cyclic
     """,
     # 7. Antibody CDR redesign. The framework is held and the CDRs are
-    #    redesigned; ANARCI detects them (IMGT by default), or name them with
-    #    --cdr-positions. VHH and scFv are both accepted.
+    #    redesigned. VHH and scFv are both accepted.
+    #
+    #    The ranges are spelled out so this runs anywhere. With ANARCI
+    #    installed, drop --cdr-positions and it numbers the chain and finds
+    #    them itself (IMGT by default, --cdr-scheme to change it); without
+    #    ANARCI the CLI asks for the ranges rather than guessing. These three
+    #    are the IMGT loops of the VHH above, 1-based and inclusive.
     "antibody_cdr": f"""
         proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
           --target-seq {PDL1} --binder-seq {VHH} --binder-type antibody
+          --cdr-positions {CDR_POSITIONS}
           --output {OUT}/antibody_cdr
     """,
     # 8. Refine a binder you already have — from RFdiffusion, from an earlier
@@ -115,12 +123,18 @@ EXAMPLES = {
           --target-seq {PDL1} --binder-length 80
           --output {OUT}/gumbel
     """,
-    # 11. Re-score an exported design with a second, independent model. Run
-    #     this after any example above; --role independent is the scorer that
-    #     did not design.
+    # 11. Re-score a design with a second, independent model: --role
+    #     independent is the scorer that did not design it. This points at the
+    #     design that ships with the repository so it runs on a clean checkout;
+    #     pass any `exports/design-000` from a run of your own instead.
+    #
+    #     A short run often exports nothing. Acceptance needs ipTM past the
+    #     gate, and four cycles on an 80-mer usually does not get there - the
+    #     run completes, `summary.json` records `accepted: 0`, and `exports/`
+    #     is absent. That is the gate working, not a failure.
     "predict": f"""
         proteinhunters-predict --model alphafold3 --role independent
-          --design {OUT}/protein_binder/exports/design-000
+          --design {ROOT}/examples/design
           --output {OUT}/predict
     """,
 }
