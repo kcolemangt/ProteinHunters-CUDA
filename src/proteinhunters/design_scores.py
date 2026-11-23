@@ -9,30 +9,7 @@ INTERFACE_CONTACT_ANGSTROM = 4.0
 CLASH_ANGSTROM = 2.5
 CHAIN_BREAK_ANGSTROM = 4.3
 HYDROPHOBIC = frozenset("ACVILMFWY")
-RELATIVE_SASA_EXPOSED = 0.2
 
-MAX_RESIDUE_SASA = {
-    "A": 121.0,
-    "R": 265.0,
-    "N": 187.0,
-    "D": 187.0,
-    "C": 148.0,
-    "Q": 214.0,
-    "E": 214.0,
-    "G": 97.0,
-    "H": 216.0,
-    "I": 195.0,
-    "L": 191.0,
-    "K": 230.0,
-    "M": 203.0,
-    "F": 228.0,
-    "P": 154.0,
-    "S": 143.0,
-    "T": 163.0,
-    "W": 264.0,
-    "Y": 255.0,
-    "V": 165.0,
-}
 
 
 def _finite(values):
@@ -298,40 +275,6 @@ def sequence_scores(sequence):
     out["binder_hydrophobic_fraction"] = sum(c in HYDROPHOBIC for c in seq) / len(seq)
     out["binder_cysteines"] = seq.count("C")
     return out
-
-
-def surface_hydrophobicity(path, sequence=None, binder_chain="A"):
-    """Fraction of the FREE binder's exposed residues that are hydrophobic.
-
-    Exposure is relative SASA >= 0.2 against Tien's maxima, as BindCraft2 defines it.
-    Returns NaN when biotite is unavailable rather than guessing.
-    """
-    try:
-        import biotite.structure as struc
-        import biotite.structure.io.pdbx as pdbx
-    except ImportError:
-        return math.nan
-    try:
-        f = pdbx.CIFFile.read(str(path))
-        array = pdbx.get_structure(f, model=1)
-        array = array[array.chain_id == binder_chain]
-        if not array.array_length():
-            return math.nan
-        sasa = struc.sasa(array, point_number=100)
-        per_res = struc.apply_residue_wise(array, sasa, np.nansum)
-        names = struc.get_residue_starts(array)
-        codes = [struc.info.one_letter_code(array.res_name[i]) or "X" for i in names]
-        exposed_hydrophobic = exposed = 0
-        for code, area in zip(codes, per_res):
-            cap = MAX_RESIDUE_SASA.get(code)
-            if not cap or not np.isfinite(area):
-                continue
-            if area / cap >= RELATIVE_SASA_EXPOSED:
-                exposed += 1
-                exposed_hydrophobic += code in HYDROPHOBIC
-        return float(exposed_hydrophobic / exposed) if exposed else math.nan
-    except Exception:
-        return math.nan
 
 
 def secondary_structure(path, binder_chain="A"):

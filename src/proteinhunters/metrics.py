@@ -207,39 +207,6 @@ def interface_pae_scores(
     return out
 
 
-def interface_pae_stats(
-    pae: np.ndarray, chain_ids, binder_chain: str
-) -> dict[str, float]:
-    "Raw interface PAE between the binder and its partners, in angstroms."
-    out = {
-        "i_pae_mean": float("nan"),
-        "i_pae_min": float("nan"),
-        "i_pae_median": float("nan"),
-        "pae_interaction": float("nan"),
-    }
-    pae = np.asarray(pae, dtype=float)
-    if pae.ndim != 2:
-        return out
-    ids = np.asarray(chain_ids)
-    n = min(len(ids), pae.shape[0], pae.shape[1])
-    ids, pae = ids[:n], pae[:n, :n]
-    binder = ids == binder_chain
-    target = ~binder
-    if not binder.any() or not target.any():
-        return out
-    both = np.concatenate(
-        [pae[np.ix_(binder, target)].ravel(), pae[np.ix_(target, binder)].ravel()]
-    )
-    both = both[np.isfinite(both)]
-    if not both.size:
-        return out
-    out["i_pae_mean"] = float(both.mean())
-    out["i_pae_min"] = float(both.min())
-    out["i_pae_median"] = float(np.median(both))
-    out["pae_interaction"] = out["i_pae_mean"]
-    return out
-
-
 def predicted_plddt(path, binder_chain="A"):
     """Read atom pLDDT from a known prediction CIF, never an experimental template."""
     structure = gemmi.read_structure(str(path))
