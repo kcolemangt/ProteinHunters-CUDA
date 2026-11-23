@@ -132,6 +132,12 @@ A guard that has not been attacked is not known to work. When adding one, plant
 the thing it is supposed to catch, watch it fail, then restore - and prefer a
 rule that matches on grammar over one that matches on position.
 
+The probe was checked the same way, by planting tests that touch the clock,
+unseeded `random` and `uuid4`, plus a control that touches nothing. It reported
+the first three against the right test and left the control out, so it both
+detects and does not invent. That is the whole apparatus checked: the guards,
+the fixes, the perturbation modes and the probe.
+
 ## A de-flaked test must still fail for its own reason
 
 Widening a timeout or a float tolerance to stop a test flaking can also stop it
