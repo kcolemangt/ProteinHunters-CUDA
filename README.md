@@ -64,16 +64,56 @@ A target, a binder, a model and somewhere to put the result. `percent_x` is the
 default workflow; `--model` stays explicit because the eleven models differ in
 what they support, so choosing one is part of the experiment.
 
-One example per modality - protein, multimer, small molecule, DNA, RNA, cyclic
-peptide, antibody CDR redesign, refining a binder you already have, and each of
-the three workflows - is in
-[`examples/run_proteinhunters.py`](examples/run_proteinhunters.py):
+The command above is a mini-binder against a protein. The other modalities change
+what the target is, or what the binder starts from, and nothing else:
+
+```sh
+# Cyclic peptide binder. --cyclic wraps the binder's relative positional
+# encoding, so residue 1 sits one step from residue L.
+proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 20 \
+  --cyclic --model boltz2 --output runs/cyclic
+
+# Antibody CDR redesign. The framework is held; only the loops are redesigned.
+# With ANARCI installed, drop --cdr-positions and the chain is numbered for you.
+proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK \
+  --binder-seq MEVQLVESGGG...LEHHHHHH --binder-type antibody \
+  --cdr-positions 27-36,52-59,100-118 \
+  --model boltz2 --output runs/antibody
+
+# DNA target. ESMFold2 reads protein chains only, so a nucleic target needs an
+# all-atom model.
+proteinhunters-generate --nucleic-seq ATGCATGCATGCATGCATGC --nucleic-type dna \
+  --binder-length 60 --model boltz2 --output runs/dna
+
+# RNA target.
+proteinhunters-generate --nucleic-seq AUGCAUGCAUGCAUGCAUGC --nucleic-type rna \
+  --binder-length 60 --model boltz2 --output runs/rna
+
+# Small-molecule target by CCD code. --ligand-smiles takes SMILES instead, and
+# both are repeatable for more than one ligand.
+proteinhunters-generate --ligand-ccd SAM --binder-length 60 \
+  --model boltz2 --output runs/small_molecule
+
+# Refine a binder you already have - from RFdiffusion, from an earlier campaign.
+# --binder-seq starts the cycle from that sequence instead of a masked chain.
+proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK \
+  --binder-seq GPDRERARELARILLKVIKLSDSPEARRQLLRNLEELAEKYKDPEVRRILEEAERYIK \
+  --model boltz2 --output runs/refine
+```
+
+Each of those is runnable as-is, with full sequences and the two gradient
+workflows, in [`examples/run_proteinhunters.py`](examples/run_proteinhunters.py):
 
 ```sh
 python examples/run_proteinhunters.py                 # list them
 python examples/run_proteinhunters.py cyclic          # run one
 python examples/run_proteinhunters.py --dry-run dna_target
 ```
+
+`--cyclic` is offered for the six models whose trunk reads the wrap; the CLI
+names them if the chosen model is not one of them. DNA and RNA *binders*, rather
+than targets, are designed by NAMPNN, which ships separately: add
+`--binder-type dna|rna` and `--nampnn-entrypoint <path>/inference/run.py`.
 
 The fold binary, the weights directory, the MPNN environment, the featuriser and
 the gradient worker are resolved from the checkout, so a command only names what
