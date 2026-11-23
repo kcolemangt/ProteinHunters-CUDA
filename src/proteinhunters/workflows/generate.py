@@ -930,6 +930,15 @@ def build_parser():
         help="length of the X-masked binder when no --binder-seq is given",
     )
     source.add_argument("--binder-seq", "--binder_seq", help="starting binder sequence")
+    parser.add_argument(
+        "--cyclic",
+        action="store_true",
+        help=(
+            "design a cyclic binder: its relative positional encoding wraps, so "
+            "residue 1 sits one step from residue L. Conditions the whole chain as "
+            "a closed polymer rather than tying two atoms together"
+        ),
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--retention",
@@ -1437,7 +1446,23 @@ def main(argv=None):
     # the hallucination search with a model measured to respond to it. The cycling
     # workflows score through the fold binary, where the same measurement has not
     # been made, so they keep refusing a bonded job rather than folding it linear.
-    from proteinhunters.gradients import BONDED_FEATURE
+    from proteinhunters.gradients import BONDED_FEATURE, CYCLIC_RELPOS_FEATURE
+
+    # Cyclic conditioning rides on the relative positional encoding, which the fold
+    # binary and the gradient worker share, so it holds for every workflow. It is
+    # refused for a model whose trunk does not read the wrap, which would search and
+    # fold the chain open while the job called it closed.
+    if args.cyclic:
+        if args.model not in CYCLIC_RELPOS_FEATURE:
+            parser.error(
+                f"--cyclic is not available for {args.model!r}: its trunk does not "
+                "read the wrapped positional encoding, so the binder would be "
+                "designed open. Qualified models: "
+                + ", ".join(sorted(CYCLIC_RELPOS_FEATURE))
+            )
+        if "protein" not in template["sequences"][0]:
+            parser.error("--cyclic applies to a protein binder")
+        template["sequences"][0]["protein"]["cyclic"] = True
 
     validate_input(
         template,

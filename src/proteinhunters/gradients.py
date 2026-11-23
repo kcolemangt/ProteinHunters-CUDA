@@ -106,6 +106,28 @@ def design_bin_centers(model, bins=None):
 
 COMPOSED_FEATURE = frozenset({"chai1"})
 
+# Models whose relative positional encoding wraps for a chain marked cyclic, the
+# cyclic offset of AfCycDesign: residue 1 sits one step from residue L rather than
+# L-1 steps away, so the chain is conditioned as a closed polymer without an
+# explicit bond. The native kernel is relativeEncodingK (af3/src/trunk.cuh), which
+# the fold path and the gradient worker share, so a cyclic search and its refold
+# agree by construction.
+#
+# Membership is measured by geometry, not by reading the kernel: a 20-residue
+# binder was designed with and without the wrap and the backbone closure N(1)-C(L)
+# read off the fold. These six close to a peptide bond, against 26-41 A open for
+# the same model without it:
+#
+#   alphafold3 1.24   opendde 1.25   openbind0 1.35
+#   protenix2  1.39   intellifold2 1.40   boltz2 1.44
+#
+# rosettafold3 (4.50 from 13.24) and mol1 (8.24 from 37.12) respond to the wrap
+# but do not close, so they are absent. chai1 takes chaiRelativeEncodingK and
+# ESMFold2 has its own trunk; neither reads the wrap at all.
+CYCLIC_RELPOS_FEATURE = frozenset(
+    {"alphafold3", "boltz2", "intellifold2", "openbind0", "opendde", "protenix2"}
+)
+
 CONCATENATED_FEATURE = (
     frozenset(GRADIENT_MODELS) - SUMMED_FEATURE - COMPOSED_FEATURE - EF2_FEATURE
 )

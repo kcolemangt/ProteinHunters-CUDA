@@ -165,6 +165,53 @@ per-step cost at these sizes.
 ESMFold2 re-featurizes once per step whose hard sequence changed, 107 and 110
 times in the PD-L1 runs; its per-step time includes that cost.
 
+### Cyclic binders
+
+`--cyclic` wraps the binder's relative positional encoding, so residue 1 sits one
+step from residue L rather than L-1 steps away. The whole chain is conditioned as
+a closed polymer; no bond is declared. The fold binary and the gradient worker
+share that encoding, so it applies to every workflow and a cyclic search is
+refolded under the same conditioning it was searched with.
+
+Whether the ring actually closes is read off the structure: the distance from N of
+residue 1 to C of residue L in the folded binder, against the same design without
+the flag. A peptide bond is about 1.33 A. A 20-residue binder against PD-L1:
+
+| Model | Cyclic N1-CL (A) | Without (A) |
+|---|---|---|
+| `alphafold3` | 1.24 | 40.74 |
+| `opendde` | 1.25 | 30.74 |
+| `openbind0` | 1.35 | 26.37 |
+| `protenix2` | 1.39 | 30.15 |
+| `intellifold2` | 1.40 | 26.77 |
+| `boltz2` | 1.44 | 30.30 |
+
+`--cyclic` is offered for those six. `rosettafold3` (4.50 A, from 13.24 A) and
+`mol1` (8.24 A, from 37.12 A) move toward closure without reaching it, and
+`chai1` and the ESMFold2 models do not read the wrap at all; the CLI refuses them
+rather than designing an open chain under a cyclic label.
+
+The wrap is an integer fold of an index, so it is not expected to cost anything.
+Per-fold time with and without it, `percent_x` over eight cycles, taken separately
+for the folds that carry ESMFold2-style re-featurization and those that do not:
+
+| Model | Fold, cyclic (s) | Fold, linear (s) | Change |
+|---|---|---|---|
+| `alphafold3` | 0.737 | 0.737 | +0.1% |
+| `boltz2` | 0.787 | 0.787 | +0.0% |
+| `openbind0` | 0.788 | 0.788 | -0.0% |
+| `protenix2` | 0.938 | 0.938 | +0.0% |
+| `opendde` | 1.189 | 1.188 | +0.1% |
+| `intellifold2` | 1.289 | 1.289 | +0.0% |
+
+Every model lands within 0.2 percent, on both groups of folds. Cyclic
+conditioning is free at this size. Reusing a repeated sequence records a zero
+fold time rather than a short one, and those are excluded above; a median taken
+over the raw list mixes them with the re-featurization folds and reads as a
+difference that is not there.
+
+Closure says the ring forms. It says nothing about whether the design is good.
+
 ### Design search against BoltzDesign1
 
 BoltzDesign1 run on the same targets and binder lengths, with the same MSA,

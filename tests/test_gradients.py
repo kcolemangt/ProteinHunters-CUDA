@@ -441,3 +441,29 @@ def test_bonded_feature_holds_only_measured_models():
     assert BONDED_FEATURE <= set(GRADIENT_MODELS)
     for model in ("esmfold2", "esmfold2_fast", "openbind0", "intellifold2"):
         assert model not in BONDED_FEATURE
+
+
+def test_cyclic_relpos_feature_holds_only_models_that_close():
+    """Membership is a geometric measurement: the binder's N(1)-C(L) has to reach a
+    peptide bond with the wrap on. A model that merely reads it is not enough."""
+    from proteinhunters.gradients import (
+        COMPOSED_FEATURE,
+        CYCLIC_RELPOS_FEATURE,
+        EF2_FEATURE,
+        GRADIENT_MODELS,
+    )
+
+    assert CYCLIC_RELPOS_FEATURE == {
+        "alphafold3",
+        "boltz2",
+        "intellifold2",
+        "openbind0",
+        "opendde",
+        "protenix2",
+    }
+    assert CYCLIC_RELPOS_FEATURE <= set(GRADIENT_MODELS)
+    # A separate kernel and a separate trunk: neither reads the wrap.
+    assert not (CYCLIC_RELPOS_FEATURE & (COMPOSED_FEATURE | EF2_FEATURE))
+    # Measured but not closing.
+    for model in ("rosettafold3", "mol1"):
+        assert model not in CYCLIC_RELPOS_FEATURE
