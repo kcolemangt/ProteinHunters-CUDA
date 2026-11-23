@@ -22,6 +22,13 @@ Issues = "https://github.com/yehlincho/ProteinHunters-Universe/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10", "ruff>=0.14,<1"]
+# Antibody CDR auto-detection. ANARCI shells out to HMMER's hmmscan, which is
+# not a Python package: install HMMER separately and put it on PATH. Without
+# this extra, --binder-type antibody still works with explicit --cdr-positions.
+antibody = ["anarci>=2026.2"]
+# Only for tests/test_antibody_crossref.py, which checks our CDR tables against
+# AbNumber's by running it. Kept out of `antibody` because it pulls in torch.
+crossref = ["abnumber>=0.4,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
