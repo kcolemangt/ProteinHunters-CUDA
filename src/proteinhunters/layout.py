@@ -1,0 +1,75 @@
+"""Where a checkout of this project keeps the pieces a run needs.
+
+Every path a run needs - the fold binary, the weights, the MPNN environment,
+the featuriser, the gradient worker - already had a flag and an environment
+variable, and nothing ever filled them in, so the shortest working command
+named six paths that are the same in every checkout. This module supplies
+them as a last resort.
+
+The order is explicit flag, then environment variable, then the convention
+here. Nothing that already works changes: a flag still wins, and so does an
+environment variable.
+
+A convention is not a promise. These paths are filled in whether or not the
+file exists, so a missing binary or an empty weights directory fails exactly
+where it failed before, naming the path it looked for. `weights/` in
+particular is supplied by the user and is often the one that is missing.
+
+Outside a checkout - an installed wheel, with no `native/` beside it - there
+is nothing to point at and `defaults()` returns nothing, leaving the flag and
+the environment variable as the only ways to say where things are.
+"""
+
+from pathlib import Path
+
+from proteinhunters.gradients import EF2_FEATURE
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+#: Files that mark the repository root rather than some directory above it.
+_MARKERS = ("upstream.json", "native")
+
+
+def root():
+    """The checkout this package was imported from, or None if it is not one."""
+    if all((_ROOT / marker).exists() for marker in _MARKERS):
+        return _ROOT
+    return None
+
+
+def defaults(model=None):
+    """Conventional paths for this checkout, keyed by argparse destination.
+
+    `model` selects the fold binary: `esmfold2` and `esmfold2_fast` are served
+    by `cf-ef2` and every other model by `cf-af3`. The binary rejects a model
+    it does not serve rather than folding with it, so choosing here turns a
+    run that would have failed into one that works.
+    """
+    base = root()
+    if base is None:
+        return {}
+    native = base / "native" / "colabfold-cuda"
+    binary = "cf-ef2" if model in EF2_FEATURE else "cf-af3"
+    return {
+        "binary": native / binary,
+        "weights_root": base / "weights",
+        "mpnn_python": base / ".venv-mpnn" / "bin" / "python",
+        "mpnn_entrypoint": base / "native" / "LigandMPNN" / "run.py",
+        "featurizer": native / "cpp" / "featurise" / "af3-featurise",
+        "gradient_binary": base / "build" / "grad" / "design_server",
+    }
+
+
+def apply_defaults(args, model=None):
+    """Fill in whatever `args` left unset, and report what was filled.
+
+    Only an attribute the parser already defines is touched, so a parser
+    without `--gradient-binary` does not grow one.
+    """
+    filled = {}
+    for name, value in defaults(model if model is not None else
+                               getattr(args, "model", None)).items():
+        if hasattr(args, name) and not getattr(args, name):
+            setattr(args, name, str(value))
+            filled[name] = str(value)
+    return filled

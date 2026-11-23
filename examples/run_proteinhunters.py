@@ -1,0 +1,168 @@
+#!/usr/bin/env python
+"""ProteinHunters Universe — one runnable example per modality.
+
+    python examples/run_proteinhunters.py                 # list the examples
+    python examples/run_proteinhunters.py protein_binder  # run one
+    python examples/run_proteinhunters.py --gpu 2 cyclic  # pick the card
+
+Every example below is a complete command. Nothing points at a binary, a
+weights directory or the MPNN environment: those resolve from the repo
+layout, and `--binary` / `--weights-root` / `--mpnn-python` /
+`--mpnn-entrypoint` / `--featurizer` / `--gradient-binary` are still there
+when a path sits somewhere else.
+
+The settings here are sized to finish quickly, not to produce a binder worth
+ordering. A real campaign runs more designs and more cycles.
+"""
+
+import argparse
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "runs"
+
+# ── targets ───────────────────────────────────────────────────────────────────
+PDL1 = (
+    "FTVTVPKDLYVVEYGSNMTIECKFPVEKQLDLAALIVYWEMEDKNIIQFVHGEEDLKVQHSSYRQRARLL"
+    "KDQLSLGNAALQITDVKLQDAGVYRCMISYGGADYKRITVKVNK"
+)
+IL17RA = (
+    "LRLLDHRALVCSQPGLNCTVKNSTCLDDSWIHPRNLTPSSPKDLQIQLHFAHTQQGDLFPVAHIEWTLQT"
+    "DASILYLEGAELSVLQLNTNERLCVRFEFLSKLRHHHRRWRFTFSHFVVDPDQEYEVTVHHLPKPIPDGD"
+)
+EXISTING_BINDER = "GPDRERARELARILLKVIKLSDSPEARRQLLRNLEELAEKYKDPEVRRILEEAERYIK"
+VHH = (
+    "MEVQLVESGGGLVQPGGSLRLSCAASGRTFSYNPMGWFRQAPGKGRELVAAISRTGGSTYYPDSVEGRFTI"
+    "SRDNAKRMVYLQMNSLRAEDTAVYYCAAAGVRAEDGRVRTLPSEYTFWGQGTQVTVSSLEHHHHHH"
+)
+DNA = "ATGCATGCATGCATGCATGC"
+RNA = "AUGCAUGCAUGCAUGCAUGC"
+
+SHORT = "--designs 1 --cycles 4 --mpnn-samples 2"
+
+EXAMPLES = {
+    # 1. De-novo protein binder against a protein target.
+    "protein_binder": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --target-seq {PDL1} --binder-length 80
+          --output {OUT}/protein_binder
+    """,
+    # 2. Multimer target: one binder against a PD-L1 / IL-17RA heterodimer.
+    #    Colon-separate the chains, or repeat --target-seq.
+    "multimer_target": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --target-seq {PDL1}:{IL17RA} --binder-length 80
+          --output {OUT}/multimer_target
+    """,
+    # 3. Small-molecule target by CCD code (SAM). --ligand-smiles takes SMILES
+    #    instead, and both are repeatable.
+    "small_molecule": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --ligand-ccd SAM --binder-length 60
+          --output {OUT}/small_molecule
+    """,
+    # 4. DNA target. ESMFold2 reads protein chains only and refuses a nucleic
+    #    target rather than dropping it, so this needs an all-atom model.
+    "dna_target": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --nucleic-seq {DNA} --nucleic-type dna --binder-length 60
+          --output {OUT}/dna_target
+    """,
+    # 5. RNA target.
+    "rna_target": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --nucleic-seq {RNA} --nucleic-type rna --binder-length 60
+          --output {OUT}/rna_target
+    """,
+    # 6. Cyclic peptide binder. --cyclic wraps the binder's relative positional
+    #    encoding, so residue 1 sits one step from residue L. Offered for the
+    #    six models whose trunk reads the wrap; the CLI names them if the
+    #    chosen model is not one of them.
+    "cyclic": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --target-seq {PDL1} --binder-length 20 --cyclic
+          --output {OUT}/cyclic
+    """,
+    # 7. Antibody CDR redesign. The framework is held and the CDRs are
+    #    redesigned; ANARCI detects them (IMGT by default), or name them with
+    #    --cdr-positions. VHH and scFv are both accepted.
+    "antibody_cdr": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --target-seq {PDL1} --binder-seq {VHH} --binder-type antibody
+          --output {OUT}/antibody_cdr
+    """,
+    # 8. Refine a binder you already have — from RFdiffusion, from an earlier
+    #    campaign, from anywhere. --binder-seq starts the cycle from that
+    #    sequence instead of a masked chain of --binder-length.
+    "refine_binder": f"""
+        proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
+          --target-seq {PDL1} --binder-seq {EXISTING_BINDER}
+          --output {OUT}/refine_binder
+    """,
+    # 9. Gradient design search (BoltzDesign-style) rather than X-masking.
+    "hallucination": f"""
+        proteinhunters-generate --model boltz2 --workflow hallucination
+          --designs 1 --cycles 1 --mpnn-samples 2 --hallucination-steps 125
+          --target-seq {PDL1} --binder-length 80
+          --output {OUT}/hallucination
+    """,
+    # 10. Soft-sequence initialization instead of X-masking.
+    "gumbel": f"""
+        proteinhunters-generate --model boltz2 --workflow gumbel {SHORT}
+          --target-seq {PDL1} --binder-length 80
+          --output {OUT}/gumbel
+    """,
+    # 11. Re-score an exported design with a second, independent model. Run
+    #     this after any example above; --role independent is the scorer that
+    #     did not design.
+    "predict": f"""
+        proteinhunters-predict --model alphafold3 --role independent
+          --design {OUT}/protein_binder/exports/design-000
+          --output {OUT}/predict
+    """,
+}
+
+# DNA and RNA *binders* (rather than targets) are designed by NAMPNN, which
+# ships separately; add --binder-type dna|rna and --nampnn-entrypoint
+# <path>/inference/run.py to any of the examples above.
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("example", nargs="?", help="which example to run")
+    parser.add_argument("--gpu", default="0", help="GPU index (default 0)")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print the command, run nothing"
+    )
+    args = parser.parse_args()
+
+    if not args.example:
+        print(__doc__)
+        print("Examples:\n")
+        for name in EXAMPLES:
+            print(f"  {name}")
+        return 0
+
+    if args.example not in EXAMPLES:
+        parser.error(
+            f"unknown example {args.example!r}; choose from "
+            + ", ".join(EXAMPLES)
+        )
+
+    command = shlex.split(EXAMPLES[args.example])
+    if command[0] == "proteinhunters-generate":
+        command += ["--gpu", args.gpu]
+
+    print("$ " + " ".join(shlex.quote(part) for part in command) + "\n")
+    if args.dry_run:
+        return 0
+    return subprocess.run(command, cwd=ROOT).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

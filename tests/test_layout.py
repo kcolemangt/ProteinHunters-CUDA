@@ -1,0 +1,78 @@
+import argparse
+
+import pytest
+
+from proteinhunters import layout
+
+
+def _args(**overrides):
+    namespace = argparse.Namespace(
+        model="boltz2",
+        binary=None,
+        weights_root=None,
+        mpnn_python=None,
+        mpnn_entrypoint=None,
+        featurizer=None,
+        gradient_binary=None,
+    )
+    for name, value in overrides.items():
+        setattr(namespace, name, value)
+    return namespace
+
+
+def test_an_explicit_flag_is_never_overwritten_by_the_convention():
+    args = _args(binary="/somewhere/else/cf-af3")
+    filled = layout.apply_defaults(args)
+    assert args.binary == "/somewhere/else/cf-af3"
+    assert "binary" not in filled
+
+
+def test_every_path_a_run_needs_is_supplied_from_the_checkout():
+    args = _args()
+    filled = layout.apply_defaults(args)
+    assert set(filled) == {
+        "binary",
+        "weights_root",
+        "mpnn_python",
+        "mpnn_entrypoint",
+        "featurizer",
+        "gradient_binary",
+    }
+    assert all(value for value in vars(args).values())
+
+
+@pytest.mark.parametrize("model", ["esmfold2", "esmfold2_fast"])
+def test_an_esmfold2_run_is_pointed_at_the_binary_that_serves_it(model):
+    """cf-af3 rejects an ESMFold2 model rather than folding with it."""
+    args = _args(model=model)
+    layout.apply_defaults(args)
+    assert args.binary.endswith("cf-ef2")
+
+
+def test_every_other_model_is_pointed_at_the_af3_binary():
+    args = _args(model="alphafold3")
+    layout.apply_defaults(args)
+    assert args.binary.endswith("cf-af3")
+
+
+def test_a_parser_without_a_flag_does_not_grow_one():
+    """predict has no --gradient-binary; filling one in would invent an option."""
+    args = argparse.Namespace(model="boltz2", binary=None, weights_root=None)
+    layout.apply_defaults(args)
+    assert not hasattr(args, "gradient_binary")
+
+
+def test_nothing_is_supplied_outside_a_checkout(monkeypatch):
+    monkeypatch.setattr(layout, "root", lambda: None)
+    args = _args()
+    assert layout.apply_defaults(args) == {}
+    assert args.binary is None
+
+
+def test_the_root_marker_is_the_repository_rather_than_any_parent(tmp_path, monkeypatch):
+    monkeypatch.setattr(layout, "_ROOT", tmp_path)
+    assert layout.root() is None
+    (tmp_path / "upstream.json").write_text("{}")
+    assert layout.root() is None, "native/ missing is still not a checkout"
+    (tmp_path / "native").mkdir()
+    assert layout.root() == tmp_path

@@ -40,7 +40,11 @@ setup with `--mpnn-model soluble_mpnn`.
 
 Model identifiers include `boltz2`, `alphafold3`, `rosettafold3`, `opendde`,
 `protenix2`, `intellifold2`, `openbind0`, `mol1`, `chai1`, `esmfold2`, and
-`esmfold2_fast`. ESMFold2 uses `cf-ef2`; the others use `cf-af3`. Model recognition
+`esmfold2_fast`. ESMFold2 uses `cf-ef2`; the others use `cf-af3`, and the CLI picks
+between them from the model, so `--binary` is only needed for a binary that sits
+outside the checkout. The same applies to `--weights-root`, `--mpnn-python`,
+`--mpnn-entrypoint`, `--featurizer` and `--gradient-binary`: an explicit flag wins,
+then the environment variable, then the checkout's own layout. Model recognition
 is separate from support for each design workflow. The CLIs enforce current model
 restrictions, required language-model dependencies, and supported conditioning.
 

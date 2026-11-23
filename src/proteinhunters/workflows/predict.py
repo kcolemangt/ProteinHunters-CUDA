@@ -16,6 +16,7 @@ import numpy as np
 
 from proteinhunters import design_scores
 from proteinhunters.job_spec import binder_strands
+from proteinhunters.layout import apply_defaults
 from proteinhunters.metrics import (
     binder_rg,
     design_metric_record,
@@ -209,6 +210,7 @@ def main(argv=None):
         "--weights-root", default=os.environ.get("PROTEINHUNTERS_CUDA_WEIGHTS_ROOT")
     )
     args = parser.parse_args(argv)
+    apply_defaults(args)
     if not args.binary or not args.weights_root:
         parser.error(
             "Set native --binary and --weights-root (or their environment variables)"

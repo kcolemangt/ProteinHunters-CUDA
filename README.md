@@ -53,25 +53,40 @@ The separate environment keeps PyTorch dependencies out of the core package.
 
 ## Generate
 
+A binder against PD-L1:
+
 ```sh
-proteinhunters-generate \
-  --input examples/design/prediction_input.json --output runs/example \
-  --model boltz2 --workflow percent_x --gpu 0 --seed 7 \
-  --designs 1 --cycles 1 --mpnn-samples 2 \
-  --binary native/colabfold-cuda/cf-af3 --weights-root ./weights \
-  --mpnn-python .venv-mpnn/bin/python \
-  --mpnn-entrypoint native/LigandMPNN/run.py
+proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 80 \
+  --model boltz2 --workflow percent_x --output runs/example
 ```
 
-The example is synthetic and checks execution. The output directory must be new.
-Use `--workflow gumbel` for soft-sequence initialization. Hallucination additionally
-requires `--featurizer native/colabfold-cuda/cpp/featurise/af3-featurise` and
-`--gradient-binary build/grad/design_server`. Supported options and validation errors
-are available through `proteinhunters-generate --help`.
+One example per modality - protein, multimer, small molecule, DNA, RNA, cyclic
+peptide, antibody CDR redesign, refining a binder you already have, and each of
+the three workflows - is in
+[`examples/run_proteinhunters.py`](examples/run_proteinhunters.py):
 
-`esmfold2` and `esmfold2_fast` fold with a different binary: pass
-`--binary native/colabfold-cuda/cf-ef2` instead of `cf-af3`, in both
-`proteinhunters-generate` and `proteinhunters-predict`. The binary rejects a model
+```sh
+python examples/run_proteinhunters.py                 # list them
+python examples/run_proteinhunters.py cyclic          # run one
+python examples/run_proteinhunters.py --dry-run dna_target
+```
+
+The fold binary, the weights directory, the MPNN environment, the featuriser and
+the gradient worker are resolved from the checkout, so a command only names what
+is specific to the run. `--binary`, `--weights-root`, `--mpnn-python`,
+`--mpnn-entrypoint`, `--featurizer` and `--gradient-binary` all still take a path
+when one of them lives somewhere else, and an environment variable still works;
+the order is flag, then environment, then the layout. Installed as a wheel, with
+no `native/` beside it, there is nothing to resolve and the flags are required as
+before.
+
+The output directory must be new. Use `--workflow gumbel` for soft-sequence
+initialization or `--workflow hallucination` for the gradient search. Supported
+options and validation errors are available through
+`proteinhunters-generate --help`.
+
+`esmfold2` and `esmfold2_fast` fold with a different binary, `cf-ef2` rather than
+`cf-af3`; this is chosen by model, so it needs no flag. The binary rejects a model
 it does not serve rather than folding with it. When a cycle mixes ESMFold2 with
 another model, `--cycle-models` picks the matching binary for each.
 
@@ -83,8 +98,7 @@ available for inspection. A completed run can legitimately accept zero designs.
 
 ```sh
 proteinhunters-predict --design examples/design \
-  --model boltz2 --role self --output runs/refold \
-  --binary native/colabfold-cuda/cf-af3 --weights-root ./weights
+  --model boltz2 --role self --output runs/refold
 ```
 
 The synthetic example checks prediction execution. To validate a generated

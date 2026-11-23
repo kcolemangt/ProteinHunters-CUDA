@@ -20,6 +20,7 @@ from proteinhunters.hallucination import default_recipe, hallucinate
 from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.job_spec import build as build_job
+from proteinhunters.layout import apply_defaults
 from proteinhunters.metrics import (
     binder_apo_holo_rmsd,
     binder_rg,
@@ -1321,6 +1322,7 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    apply_defaults(args)
     if args.workflow == "hallucination":
         if (
             args.model not in GRADIENT_MODELS
