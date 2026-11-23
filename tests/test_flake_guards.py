@@ -163,3 +163,58 @@ def test_numpy_testing_is_imported_before_any_test_can_patch_subprocess():
     import sys
 
     assert "numpy.testing" in sys.modules
+
+
+def test_binary_formats_pin_their_byte_order():
+    """Host byte order is the one input a test cannot vary on this machine.
+
+    Every runner here, hosted or local, is little-endian, and big-endian
+    emulation needs a privileged binfmt handler, so a `struct` format or numpy
+    dtype that defers to the host would go unnoticed until someone ran this on
+    s390x. Pinning every specifier makes the behaviour the same everywhere by
+    construction rather than by testing.
+
+    This walks every string literal in the source, because the first version of
+    this guard matched only `dtype=` and `struct.*` call sites: it missed the
+    else branch of `dtype="<i4" if kind == "i" else "<f4"` and missed
+    `astype("<i4")` entirely, and an injected host-order dtype went undetected.
+    """
+    import ast
+    import re
+
+    # A width-bearing numeric dtype: i4, <f4, =u8. A bare "i" or "f" is a kind
+    # flag elsewhere in this codebase, not a dtype, so width is required.
+    dtype_like = re.compile(r"^(?P<order>[<>=|@!]?)[iuf][0-9]+$")
+    struct_like = re.compile(r"^(?P<order>[<>=|@!]?)[0-9]*[BbHhIiLlQqfd]+$")
+
+    source_root = pathlib.Path(__file__).resolve().parents[1] / "src"
+    offenders = []
+    for path in sorted(source_root.rglob("*.py")):
+        text = path.read_text()
+        tree = ast.parse(text)
+        struct_args = {
+            id(node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "struct"
+            for arg in node.args[:1]
+            if isinstance(arg, ast.Constant)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            value = node.value
+            match = dtype_like.match(value)
+            kind = "dtype"
+            if match is None and id(node) in struct_args:
+                match, kind = struct_like.match(value), "struct"
+            if match is None:
+                continue
+            if match.group("order") not in ("<", ">", "!", "|"):
+                offenders.append(f"{path.name}:{node.lineno} {kind} {value!r}")
+    assert not offenders, (
+        "binary formats must name their byte order (< > !), not inherit the "
+        f"host's: {offenders}"
+    )
