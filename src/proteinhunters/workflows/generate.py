@@ -14,6 +14,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from proteinhunters.antibody import SCHEMES as ANTIBODY_SCHEMES
 from proteinhunters.antibody import detect_cdr_positions
 from proteinhunters.gradients import GRADIENT_MODELS
 from proteinhunters.hallucination import default_recipe, hallucinate
@@ -995,8 +996,11 @@ def build_parser():
         "--cdr-scheme",
         "--cdr_scheme",
         default="imgt",
+        choices=ANTIBODY_SCHEMES,
         help="numbering scheme for ANARCI auto-detection when "
-        "--cdr-positions is omitted (default imgt)",
+        "--cdr-positions is omitted (default imgt). Each scheme draws the "
+        "loops differently: imgt and chothia give a short CDR1, kabat a "
+        "longer CDR2",
     )
     parser.add_argument("--cdr-percent-x", "--cdr_percent_X", type=float, default=100)
     parser.add_argument("--gumbel-scale", type=float)

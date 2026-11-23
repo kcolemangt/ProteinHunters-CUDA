@@ -74,10 +74,11 @@ proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 20 \
   --cyclic --model boltz2 --output runs/cyclic
 
 # Antibody CDR redesign. The framework is held; only the loops are redesigned.
-# With ANARCI installed, drop --cdr-positions and the chain is numbered for you.
+# With ANARCI installed, drop --cdr-positions and the chain is numbered for you
+# (--cdr-scheme imgt|kabat|chothia|martin, default imgt).
 proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK \
   --binder-seq MEVQLVESGGG...LEHHHHHH --binder-type antibody \
-  --cdr-positions 27-36,52-59,100-118 \
+  --cdr-positions 27-34,52-59,98-118 \
   --model boltz2 --output runs/antibody
 
 # DNA target. ESMFold2 reads protein chains only, so a nucleic target needs an

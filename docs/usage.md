@@ -34,6 +34,15 @@ For antibody design, supply the framework sequence and explicit
 to that sequence. Positions are 1-based inclusive sequence indices. Fixed identities
 are preserved through optimization and redesign. Automatic CDR detection is optional
 and requires an ANARCI installation; explicit ranges do not.
+
+Omit `--cdr-positions` and ANARCI numbers the chain and returns the loops as
+sequence indices, printed before the run starts. `--cdr-scheme` selects the
+numbering: `imgt` (default), `kabat`, `chothia` or `martin`. The scheme changes
+which residues are loop - on the same VHH, IMGT gives an eight-residue CDR1 and
+Kabat a five-residue one with a seventeen-residue CDR2 - so it is a design choice,
+not a formatting one. ANARCI runs `hmmscan`, so HMMER must be on `PATH`; when it
+is absent, or the sequence is not recognised as an antibody domain, the run stops
+with the reason rather than guessing ranges.
 Antibody auto-selection requires `abmpnn.pt` in LigandMPNN's `model_params/` directory.
 Supply that checkpoint separately, or explicitly select a checkpoint installed by
 setup with `--mpnn-model soluble_mpnn`.
