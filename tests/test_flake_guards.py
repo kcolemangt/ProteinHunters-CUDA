@@ -152,3 +152,14 @@ def test_the_patient_budget_is_long_enough_to_absorb_a_loaded_machine():
     whole class of fix quietly stops working.
     """
     assert PATIENT >= 30
+
+
+def test_numpy_testing_is_imported_before_any_test_can_patch_subprocess():
+    """See tests/conftest.py: the lazy import runs subprocess on some versions.
+
+    If this fails, the eager import has been removed and the order-dependent
+    failure it closes is available again to any test that stubs subprocess.run.
+    """
+    import sys
+
+    assert "numpy.testing" in sys.modules
