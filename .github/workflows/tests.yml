@@ -123,7 +123,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install '.[test]'
+      - run: python -m pip install '.[test,flake]'
+      - name: Each test twice in one process
+        shell: bash
+        run: |
+          # Isolation below proves no test needs another. This proves a test does
+          # not depend on being run once: anything it leaves in module state,
+          # a cache or a class attribute shows up on the second pass.
+          python -m pytest -q -p no:randomly --count=2
       - name: Each test in its own interpreter
         shell: bash
         run: |
