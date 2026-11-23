@@ -91,3 +91,26 @@ have finished the job.
 If you find a flake, reproduce it with `--randomly-seed=<seed>` from the failing
 run, fix the mechanism rather than the symptom, and add a guard to
 `tests/test_flake_guards.py` that fails on its shape.
+
+## Platforms this package cannot run on
+
+Two axes come up when asking where else the suite should be checked, and
+neither is a gap in the checking: they are platforms the package cannot be
+installed on at all, so determinism there is not a question it has.
+
+- **32-bit Linux.** Neither numpy nor gemmi publishes an `i686` wheel for any
+  version in the supported ranges (`numpy>=1.26`, `gemmi>=0.7`), so both would
+  have to be built from source. Confirmed against PyPI release metadata.
+- **Big-endian (s390x and similar).** Same answer, and for the same reason: no
+  `s390x` wheel exists for either dependency in range. Running it would also
+  need a qemu `binfmt_misc` handler registered on the host, which is a
+  privileged, machine-wide change.
+
+Byte order is handled by construction instead. Every `struct` format and numpy
+dtype in `src/` names its byte order explicitly, so the same bytes parse the
+same way regardless of the host, and
+`test_binary_formats_pin_their_byte_order` fails on any that stops doing so.
+
+The suite also assumes POSIX: several tests write stub workers with a `#!` line
+and `chmod(0o755)` them, and the package drives Linux CUDA binaries. Windows is
+not a target, so it is not a missing row either.
