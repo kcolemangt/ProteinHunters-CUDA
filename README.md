@@ -242,20 +242,55 @@ The two cycling workflows do no gradient search. Hallucination's cost is almost
 entirely its 125 steps, and it buys a starting sequence the other two reach by
 masking instead.
 
-### Cycling against the original JAX implementation
+### Cycling against ProteinHunter
 
-The `percent_x` workflow against the original ProteinHunters JAX backend: same
-target, binder length, seeds, and model (`esmfold2`), one design over eight
-cycles with two MPNN samples.
+`percent_x` is ProteinHunter's algorithm, so the reference point is ProteinHunter
+itself. Its `boltz_ph` design loop against this project's `percent_x`, both on
+Boltz-2, against PD-L1 with a 20-residue binder: one design, eight cycles, two
+MPNN samples, `percent_X` 70, MPNN seed 111, three recycles, no MSA on either
+side and no cross-validation on either side.
 
-| | PD-L1 original | PD-L1 this project | SAM original | SAM this project |
+| | ProteinHunter | This project |
+|---|---|---|
+| Before the first cycle (s) | 60.9 | 3.2 |
+| Cycle, median (s) | 122.1 | 1.93 |
+| Eight cycles (s) | 973.2 | 16.8 |
+| Whole run (s) | 1036.2 | 20.0 |
+| Best ipTM reached | 0.92 | 0.92 |
+
+63x per cycle, 58x over the eight cycles, 52x end to end. Both sides reach ipTM
+0.92, so the speed is not bought with design quality; the sequences differ, and
+nothing here says either is the better binder.
+
+The cycle is the unit that compares cleanly: both run two MPNN samples per cycle
+and fold each. ProteinHunter runs an apo pass per sample with no switch to turn
+it off, so this project was run with `--apo-check` on to match, which makes these
+numbers slower than the `--no-apo-check` figures elsewhere on this page. The
+match is close rather than exact: ProteinHunter apo-checked 12 of its 16 samples
+and this project 9 of 16, since it only apo-checks a candidate that already
+passed its quality gate.
+
+Per holo fold this project's median is 0.99 s. ProteinHunter's folds are not
+separately timed in its log, so the per-cycle figure is the honest comparison and
+the per-fold ratio is not quoted.
+
+One run per side, one target, one binder length, one backend. The ratio is large
+enough that run-to-run variation does not threaten it, but it is not a sweep.
+
+### Cycling against the JAX ESMFold2 reference
+
+A second baseline, kept because it isolates a different cost: the JAX ESMFold2
+reference implementation, same target, binder length, seeds, and model
+(`esmfold2`), one design over eight cycles with two MPNN samples.
+
+| | PD-L1 reference | PD-L1 this project | SAM reference | SAM this project |
 |---|---|---|---|---|
 | First fold (s) | 91.5 | 1.7 | 129.5 | 1.2 |
 | Warm fold, median (s) | 1.44 | 1.35 | 1.44 | 0.95 |
 | Whole run (s) | 135.5 | 27.9 | 180.1 | 22.1 |
 
 Steady state differs by target: 1.07x on PD-L1 but 1.5x on SAM, where the native
-path folds in 0.95 s against 1.44 s. The original takes the same 1.44 s on both
+path folds in 0.95 s against 1.44 s. The reference takes the same 1.44 s on both
 targets despite SAM being the smaller input, so the native path is the one that
 gets cheaper when the alignment is dropped.
 
@@ -279,7 +314,7 @@ start-up, so the whole-run figures here, 4.9x on PD-L1 and 8.1x on SAM, narrow
 toward 1.07x and 1.5x as designs and cycles increase. Neither number alone
 describes both regimes.
 
-One asymmetry remains: the original auto-enables `alanine_bias` for a
+One asymmetry remains: the reference auto-enables `alanine_bias` for a
 protein-free ligand target and this project does not. That biases MPNN sequence
 choice, not fold cost, so the SAM timings stay comparable while the designs are
 not.
