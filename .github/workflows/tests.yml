@@ -38,18 +38,23 @@ jobs:
   # exposed to. Runners are shared and noisy, which is the point: the condition
   # that exposed the original defect here was a loaded machine.
   #
-  # macOS was in this matrix and was removed: this account's runner
-  # configuration rejects it ("the configuration 'macos-14-arm64-us-xl' is not
-  # supported"). Add it back if macOS runners become available - a different
-  # architecture is the strongest row this matrix could have.
+  # A second architecture is the strongest row this matrix can have, because it
+  # varies word size, page size and scheduler alongside the OS. macos-14 was
+  # rejected by this account's runner configuration under the label
+  # macos-14-arm64-us-xl; macos-13 (x86_64) and macos-latest are tried here to
+  # find out whether that was the image or the size label.
   determinism:
     name: determinism (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
+        os: [ubuntu-22.04, ubuntu-24.04, macos-13, macos-latest]
         python: ['3.9', '3.12']
+        exclude:
+          # setup-python has no 3.9 build for arm64 macOS runners.
+          - os: macos-latest
+            python: '3.9'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
