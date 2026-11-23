@@ -21,11 +21,17 @@ TESTS = sorted(pathlib.Path(__file__).resolve().parent.glob("*.py"))
 # A short timeout is legitimate only where the timeout IS what the test asserts.
 # Both live in the stalled-response pair, and both are reached only after the
 # worker is already up, so neither races interpreter startup.
+# Keyed by the test that owns the short timeout, not by line number: a line
+# number is invalidated by any edit above it, which makes the guard fail for
+# reasons that have nothing to do with the defect it exists to catch.
 TIMEOUT_EXCEPTIONS = {
-    ("test_mpnn_transport.py", "timeout=0.1 on the startup-timeout test itself"): 19,
-    ("test_mpnn_transport.py", "the response deadline under test"): 76,
+    "test_native_startup_timeout_closes_the_worker":
+        "the 0.1s budget IS what this asserts: start() must refuse rather than "
+        "block on the worker's sleep",
+    "test_native_stalled_response_times_out":
+        "the response deadline under test, tightened only after the worker is "
+        "up so it never races interpreter startup",
 }
-ALLOWED_SHORT_LINES = set(TIMEOUT_EXCEPTIONS.values())
 
 
 def _modules():
@@ -33,6 +39,17 @@ def _modules():
         if path.name == pathlib.Path(__file__).name:
             continue
         yield path, ast.parse(path.read_text())
+
+
+def _owner(tree, lineno):
+    """The test function containing this line, or None at module level."""
+    best = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.lineno <= lineno <= (node.end_lineno or node.lineno):
+                if best is None or node.lineno > best.lineno:
+                    best = node
+    return best.name if best else None
 
 
 def test_no_test_asserts_success_inside_a_short_timeout():
@@ -52,7 +69,7 @@ def test_no_test_asserts_success_inside_a_short_timeout():
                         and isinstance(kw.value, ast.Constant)
                         and isinstance(kw.value.value, (int, float))
                         and kw.value.value < PATIENT
-                        and kw.value.lineno not in ALLOWED_SHORT_LINES
+                        and _owner(tree, kw.value.lineno) not in TIMEOUT_EXCEPTIONS
                     ):
                         offenders.append(
                             f"{path.name}:{kw.value.lineno} timeout={kw.value.value}"
@@ -64,7 +81,7 @@ def test_no_test_asserts_success_inside_a_short_timeout():
                         and target.attr == "timeout"
                         and isinstance(node.value.value, (int, float))
                         and node.value.value < PATIENT
-                        and node.lineno not in ALLOWED_SHORT_LINES
+                        and _owner(tree, node.lineno) not in TIMEOUT_EXCEPTIONS
                     ):
                         offenders.append(
                             f"{path.name}:{node.lineno} .timeout = {node.value.value}"

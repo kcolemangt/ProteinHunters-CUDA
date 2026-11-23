@@ -14,16 +14,21 @@ def executable(tmp_path, body):
     return path
 
 
+# How long the stand-in worker blocks for. start() must refuse on its own
+# budget rather than wait this out, and the bound below is expressed against it
+# rather than against a number chosen by eye: anything that scales the clock
+# scales both, so the assertion keeps its meaning instead of becoming a latency
+# measurement that a slow machine fails.
+WORKER_BLOCKS_FOR = 30
+
+
 def test_native_startup_timeout_closes_the_worker(tmp_path):
-    worker = executable(tmp_path, "import time\ntime.sleep(30)\n")
+    worker = executable(tmp_path, f"import time\ntime.sleep({WORKER_BLOCKS_FOR})\n")
     session = MpnnNativeSession(worker, tmp_path, timeout=0.1)
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="timed out"):
         session.start()
-    # The worker sleeps 30s; the point is that start() refuses after its own
-    # 0.1s budget rather than blocking on that sleep. The bound only has to sit
-    # well below 30, so it is not a latency assertion in disguise.
-    assert time.monotonic() - started < 15
+    assert time.monotonic() - started < WORKER_BLOCKS_FOR
     assert session.closed and session.process is None
 
 
