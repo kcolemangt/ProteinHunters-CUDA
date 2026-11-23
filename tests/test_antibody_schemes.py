@@ -1,8 +1,12 @@
 """CDR boundaries must be read in the numbering they belong to.
 
 The mocked tests in test_antibody_cdr.py only ever exercise IMGT, so they cannot
-see a scheme applied to the wrong table. These run the real ANARCI where it is
-installed and check that each scheme selects a loop rather than framework.
+see a definition applied to the wrong table. These run the real ANARCI where it
+is installed and check that each definition selects a loop, not framework.
+
+`detect_cdr_positions(scheme=...)` keeps its parameter name, but what it takes
+is a CDR definition; see tests/test_antibody_crossref.py for why the two are not
+the same thing.
 """
 
 import pytest
@@ -24,7 +28,7 @@ from proteinhunters.antibody import (
 )
 
 
-def test_every_offered_scheme_has_a_table_for_both_chain_types():
+def test_every_offered_definition_has_a_table_for_both_chain_types():
     for scheme in SCHEMES:
         for chain_type in ("H", "K", "L"):
             bounds = cdr_bounds(scheme, chain_type)
@@ -33,13 +37,13 @@ def test_every_offered_scheme_has_a_table_for_both_chain_types():
 
 
 def test_imgt_is_chain_independent_and_the_others_are_not():
-    """IMGT numbers heavy and light alike; Kabat and Chothia do not."""
+    """IMGT draws heavy and light alike; Kabat, Chothia and North do not."""
     assert SCHEME_CDRS["imgt"]["H"] == SCHEME_CDRS["imgt"]["L"] == IMGT_CDRS
-    for scheme in ("kabat", "chothia", "martin"):
+    for scheme in ("kabat", "chothia", "martin", "north"):
         assert SCHEME_CDRS[scheme]["H"] != SCHEME_CDRS[scheme]["L"]
 
 
-def test_an_unknown_scheme_is_refused_before_anarci_runs():
+def test_an_unknown_definition_is_refused_before_anarci_runs():
     detected, why = detect_cdr_positions(VHH, scheme="aho")
     assert detected is None
     assert "aho" in why and "imgt" in why
@@ -55,7 +59,7 @@ def _selected(detected):
 
 @needs_anarci
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_no_scheme_selects_framework(scheme):
+def test_no_definition_selects_framework(scheme):
     """The bug this guards: IMGT 105-117 is CDR3 in IMGT and FR4 in Kabat."""
     detected, info = detect_cdr_positions(VHH, scheme=scheme)
     assert detected, info
@@ -65,7 +69,7 @@ def test_no_scheme_selects_framework(scheme):
 
 @needs_anarci
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_every_scheme_finds_the_cdr3_inside_the_junction(scheme):
+def test_every_definition_finds_the_cdr3_inside_the_junction(scheme):
     """CDR3 lies between the conserved cysteine and the FR4 tryptophan."""
     cys = VHH.index("YYC") + 3
     trp = VHH.index(FRAMEWORK_4)
