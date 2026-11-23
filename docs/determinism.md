@@ -149,7 +149,7 @@ the test still fails. Every fix listed above was put through this:
 | completion test | worker reply discarded | fails |
 
 Two notes on method. Aim the injection at what the test actually claims: the
-first attempt here renamed `--job=` in the product and concluded the ef2 test was
+first attempt here renamed `--job=` in the product and called the ef2 test
 vacuous, when that test asserts the flag is *absent* from the request, so the
 rename never violated it. And restore in a `finally` - an earlier harness here
 raised on a hang before restoring and left product code mutated, which
