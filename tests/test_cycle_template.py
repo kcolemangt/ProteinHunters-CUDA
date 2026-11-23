@@ -196,7 +196,7 @@ def test_target_template_refuses_an_unreadable_structure(tmp_path):
 
     bad = tmp_path / "not.cif"
     bad.write_text("this is not an mmCIF")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="expected block header"):
         with_target_template(
             _target_job()
             if TARGET_JOB.is_file()

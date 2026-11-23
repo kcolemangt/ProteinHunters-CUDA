@@ -1,3 +1,5 @@
+import contextlib
+
 import pytest
 
 from proteinhunters.workers import started_workers
@@ -20,7 +22,7 @@ class Worker:
 def test_workers_clean_up_on_body_failure(parallel):
     first, second, timing = Worker(), Worker(), {}
     with (
-        pytest.raises(ValueError),
+        pytest.raises(ValueError, match=r"failed design"),
         started_workers(first, second, timing, parallel=parallel),
     ):
         raise ValueError("failed design")
@@ -102,12 +104,10 @@ def test_a_rotation_s_partner_towers_are_closed_too():
         with started_workers(folder, mpnn, timing):
             pass
     finally:
-        for _, session in folders.items():
+        for session in folders.values():
             if session is not folder:
-                try:
+                with contextlib.suppress(Exception):
                     session.close()
-                except Exception:
-                    pass
     assert search.closed, "search model must be closed by started_workers"
     assert partner_a.closed and partner_b.closed, (
         "rotation partners must also be closed"
@@ -124,12 +124,10 @@ def test_closing_one_partner_does_not_strand_the_others():
     search, bad, good = Worker(), Stubborn(), Worker()
     folders = {"a": search, "b": bad, "c": good}
     folder = folders["a"]
-    for _, session in folders.items():
+    for session in folders.values():
         if session is not folder:
-            try:
+            with contextlib.suppress(Exception):
                 session.close()
-            except Exception:
-                pass
     assert good.closed, "a failing close must not prevent the next tower being reaped"
 
 

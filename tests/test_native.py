@@ -277,7 +277,7 @@ def test_ef2_alignment_bridge_preserves_msa_and_chain_copies():
         ("unpairedMsaPath", "/missing"),
     ]:
         protein[key] = value
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=r"ESMFold2 does not support templates|ESMFold2 paired MSA integration is unavailable|ESMFold2 requires inline unpairedMsa, not an external MSA path"):
             ef2_alignments(job)
         del protein[key]
 

@@ -70,7 +70,7 @@ def test_a_monomer_fixes_nothing(tmp_path):
 @pytest.mark.parametrize("cutoff", [0.0, -1.0, float("nan"), float("inf")])
 def test_an_unusable_cutoff_is_refused(tmp_path, cutoff):
     job = write_complex(tmp_path / "c.cif", binder=3, target=3, offset=3.0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Invalid interface cutoff"):
         interface_residues(job, cutoff=cutoff)
 
 

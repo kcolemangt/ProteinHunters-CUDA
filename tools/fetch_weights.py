@@ -69,9 +69,11 @@ def fetch(root, native, remote, revision, *, marker=True):
             # Preserve an existing file if another download finished first.
             try:
                 os.link(candidate, path)
-            except FileExistsError:
+            except FileExistsError as error:
                 if digest(path) != expected:
-                    raise ValueError("Conflicting weights appeared during download")
+                    raise ValueError(
+                        "Conflicting weights appeared during download"
+                    ) from error
     if marker:
         (directory / ".source").write_text(url)
     print(f"Verified {path.name}: {expected}")

@@ -1,6 +1,7 @@
 """Predict holo/apo structures from exported designs using resident native CUDA."""
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
@@ -144,11 +145,12 @@ def publish_fold(result, output, name, *, retention="standard"):
         metrics["weakest_target_chain"] = _chain
         metrics["weakest_target_i_pae"] = _worst
 
-    try:
+    # Structure-derived scores need a readable model and, for DSSP, an optional
+    # dependency. Their absence leaves the other metrics intact rather than
+    # failing the whole record.
+    with contextlib.suppress(Exception):
         metrics.update(design_scores.structure_scores(source, "A"))
         metrics.update(design_scores.secondary_structure(source, "A"))
-    except Exception:
-        pass
 
     for key, value in design_scores.plddt_scores(
         full.get("atom_plddts", []), full.get("atom_chain_ids", []), "A"

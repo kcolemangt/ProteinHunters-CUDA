@@ -1,5 +1,6 @@
 "Scalar design scores, on the definitions the binder-design literature filters on."
 
+import contextlib
 import math
 
 import numpy as np
@@ -131,14 +132,12 @@ def chain_pair_scores(summary, binder_chain="A"):
         if chain == binder_chain:
             continue
         entry = {}
-        try:
+        # Either score may be absent or the wrong shape for this pair; a chain
+        # keeps whichever it has, and is omitted entirely if it has neither.
+        with contextlib.suppress(Exception):
             entry["iptm"] = float(iptm[b][i])
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             entry["pae_min"] = float(max(pae[b][i], pae[i][b]))
-        except Exception:
-            pass
         if entry:
             out[str(chain)] = entry
     return out

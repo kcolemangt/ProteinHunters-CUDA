@@ -31,5 +31,5 @@ def test_initialization_matches_frozen_original(case):
     ],
 )
 def test_invalid_initialization_fails(kwargs):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Invalid design initialization mode or scale|Invalid omitted amino acids|Nonnegative integer seed required"):
         design_distribution([True, False], **kwargs)

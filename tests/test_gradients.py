@@ -86,10 +86,10 @@ def test_incomplete_response_retires_worker(tmp_path):
 
 def test_invalid_request_never_starts_worker(tmp_path):
     w = worker(tmp_path)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Contact counts must be positive integers"):
         w.evaluate(np.ones((2, 20)), topk_inter=0)
     assert w.process is None
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Expected finite tokens-by-20 pseudo sequence"):
         w.evaluate(np.full((2, 20), float("nan")))
     assert w.process is None
 
@@ -213,7 +213,9 @@ def test_af3_only_accepts_native_empty_template_slots(tmp_path, case):
             "alphafold3,"
         )
     else:
-        with pytest.raises(ValueError, match="[Tt]emplate"):
+        # all three refusals name the template slot; the case-insensitive
+        # class was breadth this never needed
+        with pytest.raises(ValueError, match="template slot"):
             create()
     assert not (tmp_path / "af3-result").exists()
 
@@ -322,7 +324,7 @@ def test_the_hallucination_pairing_is_not_refused():
 
     from proteinhunters.gradients import GradientSession
 
-    with pytest.raises(ValueError) as caught:
+    with pytest.raises(ValueError, match=r"Missing or empty native input") as caught:
         GradientSession(
             "b", "w", "f", "o", tokens=4, msa_mode="boltzdesign", profile_mode="mean"
         )

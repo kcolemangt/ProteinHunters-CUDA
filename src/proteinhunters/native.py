@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -442,10 +443,9 @@ class NativeSession:
         exited", which names neither the job nor the fault. Two targets failed every
         attempt with exactly that message and nothing else.
         """
-        try:
+        # A flush that fails must not cost us the log we are trying to report.
+        with contextlib.suppress(Exception):
             self.log.flush()
-        except Exception:
-            pass
         try:
             text = self.log_path.read_text(errors="replace").strip()
         except Exception as error:

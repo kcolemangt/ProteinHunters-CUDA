@@ -177,7 +177,9 @@ def main():
     print("$ " + " ".join(shlex.quote(part) for part in command) + "\n")
     if args.dry_run:
         return 0
-    return subprocess.run(command, cwd=ROOT).returncode
+    # the example's exit code is the runner's; a failure is reported,
+    # not raised, so the caller sees what the command actually did
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
 if __name__ == "__main__":

@@ -471,7 +471,8 @@ def test_a_one_row_binder_self_msa_is_accepted():
 def test_a_real_binder_alignment_is_still_refused():
     job = template_with_self_msa("ACD")
     job["sequences"][0]["protein"]["unpairedMsa"] = ">query\nACD\n>homolog\nACE\n"
-    with pytest.raises(ValueError, match="two|2 alignment rows|not yet implemented"):
+    # the alternation let a bare "two" anywhere in any ValueError pass
+    with pytest.raises(ValueError, match="not yet implemented"):
         generate.validate_input(job)
 
 
@@ -503,6 +504,7 @@ def test_the_apo_gate_is_on_by_default_as_the_reference_has_it():
         [sys.executable, "-m", "proteinhunters.workflows.generate", "--help"],
         capture_output=True,
         text=True,
+        check=False,
     ).stdout
     assert "--apo-check" in out and "--no-apo-check" in out
     assert "as the reference does (default)" in out

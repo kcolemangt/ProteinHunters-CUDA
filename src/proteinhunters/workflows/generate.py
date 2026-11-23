@@ -1,6 +1,7 @@
 """Native structure generation and MPNN cycling; scientific acceptance is explicit."""
 
 import argparse
+import contextlib
 import copy
 import csv
 import hashlib
@@ -1639,12 +1640,12 @@ def main(argv=None):
         write(args.output / "failure.json", {"error": traceback.format_exc()})
         raise
     finally:
-        for name, session in folders.items():
+        for session in folders.values():
             if session is not folder:
-                try:
+                # One worker refusing to shut down must not strand the others,
+                # nor replace the error that brought us into this finally.
+                with contextlib.suppress(Exception):
                     session.close()
-                except Exception:
-                    pass
         complete = len(rows) == args.designs and all(row["complete"] for row in rows)
         write(
             args.output / "summary.json",

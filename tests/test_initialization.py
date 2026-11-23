@@ -46,14 +46,14 @@ def test_antibody_mask_keeps_framework_and_residue_numbering():
     assert [i for i, aa in enumerate(masked) if aa == "X"] == [1, 2, 3, 6, 9, 10, 11]
     for i, aa in fixed.items():
         assert sequence[i] == aa
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"CDR range outside sequence"):
         antibody_mask(sequence, "0-3")
 
 
 def test_invalid_distributions_fail_instead_of_silent_uniform():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Invalid omitted amino acids"):
         gumbel_soft([True], omit="ARNDCQEGHILKMFPSTWYV")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Percent-X must be between 0 and 100"):
         percent_x(minimum=12, maximum=16, seed=7, percent=101)
 
 
@@ -123,7 +123,7 @@ def test_supplied_nucleic_sequence_masks_with_n():
 
 @pytest.mark.parametrize("bad", ["", "ACDEFB", "acdef"])
 def test_supplied_sequence_is_validated(bad):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"A supplied binder sequence has residues outside the protein alphabet|A supplied binder sequence must not be empty"):
         percent_x(minimum=6, maximum=6, percent=20, seed=7, sequence=bad)
 
 

@@ -45,4 +45,19 @@ include-package-data = true
 testpaths = ["tests"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+# Beyond the defaults, the rules that caught a real defect in this codebase:
+# a comparison always true (PLR0124) and a self-assignment (PLW0127), which is
+# how `assert seen is seen` hid; a blind `pytest.raises(Exception)` or a loose
+# match= pattern that passes for the wrong reason (B017, RUF043, PT011); a
+# silently swallowed exception (S110) and an unchained re-raise (B904); an
+# unchecked subprocess (PLW1510); and the rest of flake8-bugbear.
+#
+# Deliberately NOT selected: PLW2901, whose four hits here are all the
+# normalise-in-place idiom (`item = item.strip()`), and SIM300, whose only hit
+# is `REAL_TEMPLATE_FIELDS <= carried` where the named constant is the subject
+# and flipping it reads backwards. Both cost more in churn than they find.
+select = [
+    "E4", "E7", "E9", "F", "I",
+    "B", "S110", "PLW1510", "PLR0124", "PLW0127",
+    "RUF043", "PT011", "PERF102", "SIM201",
+]
