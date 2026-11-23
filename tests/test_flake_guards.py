@@ -1,0 +1,140 @@
+"""Standing guards against the ways a test here can stop being deterministic.
+
+A suite is not made reliable by passing today; it is made reliable by the ways
+it can go wrong being closed. Each guard below corresponds to a defect that was
+actually found in this suite, and fails on the shape of the defect rather than
+on a symptom, so a reintroduction is caught when it is written.
+
+What is deliberately NOT asserted: that the suite is free of flakes. That is not
+a property a test can check. These close the mechanisms; repeated runs under
+load, shuffling and parallelism are what sample for what is left.
+"""
+
+import ast
+import pathlib
+
+import pytest
+
+from budgets import PATIENT
+
+TESTS = sorted(pathlib.Path(__file__).resolve().parent.glob("*.py"))
+
+# A short timeout is legitimate only where the timeout IS what the test asserts.
+# Both live in the stalled-response pair, and both are reached only after the
+# worker is already up, so neither races interpreter startup.
+TIMEOUT_EXCEPTIONS = {
+    ("test_mpnn_transport.py", "timeout=0.1 on the startup-timeout test itself"): 19,
+    ("test_mpnn_transport.py", "the response deadline under test"): 76,
+}
+ALLOWED_SHORT_LINES = set(TIMEOUT_EXCEPTIONS.values())
+
+
+def _modules():
+    for path in TESTS:
+        if path.name == pathlib.Path(__file__).name:
+            continue
+        yield path, ast.parse(path.read_text())
+
+
+def test_no_test_asserts_success_inside_a_short_timeout():
+    """The flake that started this: a 0.1s budget covering interpreter startup.
+
+    27ms idle, 0.113-0.300s under load, so the test failed on a busy machine and
+    nowhere else. Any new numeric timeout must be PATIENT unless the timeout is
+    the thing being asserted, and then it must be listed above with a reason.
+    """
+    offenders = []
+    for path, tree in _modules():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if (
+                        kw.arg == "timeout"
+                        and isinstance(kw.value, ast.Constant)
+                        and isinstance(kw.value.value, (int, float))
+                        and kw.value.value < PATIENT
+                        and kw.value.lineno not in ALLOWED_SHORT_LINES
+                    ):
+                        offenders.append(
+                            f"{path.name}:{kw.value.lineno} timeout={kw.value.value}"
+                        )
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+                for target in node.targets:
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and target.attr == "timeout"
+                        and isinstance(node.value.value, (int, float))
+                        and node.value.value < PATIENT
+                        and node.lineno not in ALLOWED_SHORT_LINES
+                    ):
+                        offenders.append(
+                            f"{path.name}:{node.lineno} .timeout = {node.value.value}"
+                        )
+    assert not offenders, (
+        "short timeouts on paths that assert success; use budgets.PATIENT, or "
+        "add to TIMEOUT_EXCEPTIONS if the timeout is the assertion: " + str(offenders)
+    )
+
+
+@pytest.mark.parametrize(
+    "target", ["os.environ", "sys.modules", "sys.path"]
+)
+def test_process_wide_state_is_only_touched_through_monkeypatch(target):
+    """Anything set directly here survives into whatever test runs next.
+
+    monkeypatch undoes its changes at teardown; a bare assignment does not, and
+    the result is a suite whose verdict depends on the order it ran in.
+    """
+    head = target.split(".")[0]
+    attr = target.split(".")[1]
+    offenders = []
+    for path, tree in _modules():
+        lines = path.read_text().splitlines()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Assign, ast.AugAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                base = t.value if isinstance(t, ast.Subscript) else t
+                if (
+                    isinstance(base, ast.Attribute)
+                    and base.attr == attr
+                    and isinstance(base.value, ast.Name)
+                    and base.value.id == head
+                ):
+                    offenders.append(f"{path.name}:{node.lineno} {lines[node.lineno-1].strip()}")
+            if isinstance(t, ast.Attribute) and t.attr in {"insert", "append"}:
+                continue
+    assert not offenders, f"{target} mutated outside monkeypatch: {offenders}"
+
+
+def test_no_test_reaches_the_network():
+    """The suite runs with sockets disabled; keep it that way.
+
+    test_weight_setup is the only suite that exercises a download, and it
+    monkeypatches urlopen. A real call would make the result depend on a
+    network this project does not need.
+    """
+    offenders = []
+    for path, tree in _modules():
+        src = path.read_text()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names]
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    names.append(node.module)
+                for name in names:
+                    if name.split(".")[0] in {"socket", "requests", "httpx", "urllib3"}:
+                        offenders.append(f"{path.name}:{node.lineno} imports {name}")
+        if "urlopen" in src and "monkeypatch" not in src:
+            offenders.append(f"{path.name} calls urlopen without monkeypatch")
+    assert not offenders, offenders
+
+
+def test_the_patient_budget_is_long_enough_to_absorb_a_loaded_machine():
+    """Measured: the suite runs ~10x slower under full CPU load.
+
+    PATIENT must stay far above anything a worker legitimately takes, or this
+    whole class of fix quietly stops working.
+    """
+    assert PATIENT >= 30

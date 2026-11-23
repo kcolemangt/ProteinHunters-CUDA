@@ -20,7 +20,10 @@ def test_native_startup_timeout_closes_the_worker(tmp_path):
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="timed out"):
         session.start()
-    assert time.monotonic() - started < 5
+    # The worker sleeps 30s; the point is that start() refuses after its own
+    # 0.1s budget rather than blocking on that sleep. The bound only has to sit
+    # well below 30, so it is not a latency assertion in disguise.
+    assert time.monotonic() - started < 15
     assert session.closed and session.process is None
 
 

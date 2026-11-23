@@ -299,7 +299,12 @@ def test_ef2_queue_protocol_without_gpu(tmp_path, exit_code):
     seen = []
 
     def serve():
-        deadline = time.monotonic() + 3
+        # How long this stand-in server waits for the request, not how long the
+        # request may take. Three seconds was enough idle and not under load:
+        # if the main thread is slow to write the job, the server gives up, no
+        # .done ever appears, and the test fails for want of a server rather
+        # than for anything it is testing. It returns as soon as it is served.
+        deadline = time.monotonic() + PATIENT
         while time.monotonic() < deadline:
             jobs = list(worker.server.glob("*.job"))
             if jobs:
