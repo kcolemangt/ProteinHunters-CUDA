@@ -157,6 +157,10 @@ def test_the_clone_refuses_credential_prompts(native, monkeypatch):
     assert "BatchMode=yes" in seen.get("GIT_SSH_COMMAND", "")
 
 
+# Explicit ids: pytest derives one from the value, and these values carry
+# quotes and colons. The derived id is not what `pytest <id>` will then match,
+# so the suite collected but could not be re-selected test by test - which the
+# isolation job in CI is precisely what catches.
 @pytest.mark.parametrize(
     "stderr",
     [
@@ -165,6 +169,7 @@ def test_the_clone_refuses_credential_prompts(native, monkeypatch):
         "git@github.com: Permission denied (publickey).",
         "fatal: could not read Username for 'https://github.com'",
     ],
+    ids=["not-found", "auth-failed", "publickey-denied", "username-prompt"],
 )
 def test_access_refusals_are_classified_as_access_refusals(stderr):
     message = setup._clone_failure("https://example.invalid/native.git", stderr)
