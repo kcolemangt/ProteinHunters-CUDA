@@ -11,9 +11,10 @@ VENV=${PH_VENV:-$ROOT/.venv}
 "${PH_PYTHON:-python3}" -m venv "$VENV"
 "$VENV/bin/python" -m pip install --upgrade pip
 "$VENV/bin/python" -m pip install "$ROOT[test]"
-# The native source lives in a separate repository that is not public yet. A
-# build genuinely needs it, so that stays fatal; --skip-build does not, and
-# throwing away a working Python environment over it helped nobody.
+# The native source lives in a separate repository, which not every reader of
+# this one can clone. A build genuinely needs it, so that stays fatal;
+# --skip-build does not, and throwing away a working Python environment over it
+# helped nobody.
 NATIVE=ready
 if ! "$VENV/bin/python" "$ROOT/tools/prepare_native.py" --fetch; then
     if [ "$MODE" = build ]; then

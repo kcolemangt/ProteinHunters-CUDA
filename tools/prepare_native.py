@@ -36,17 +36,23 @@ def git(source, *args):
 
 
 def _clone_failure(repository, stderr):
-    """Say which of the two causes it was, because they need opposite fixes."""
+    """Say which of the two causes it was, because they need opposite fixes.
+
+    This deliberately does not state whether that repository is public: that
+    changes without this file changing, and a stale reassurance is worse than
+    none. README.md carries the current status, in one place.
+    """
     detail = (stderr or "").strip()
     denied = any(hint in detail.lower() for hint in ACCESS_HINTS)
     if denied:
         return (
             f"No access to the pinned native source at {repository}.\n"
-            "That repository is separate from this one and is not public yet, "
-            "so an anonymous clone is refused. The Python package, its tests "
-            "and both CLIs do not need it; only the CUDA build does.\n"
-            "If you have been granted access, authenticate first "
-            "(`gh auth login`, or an SSH key) and run this command again.\n"
+            "It is a separate repository from this one, and your Git has no "
+            "credentials it will accept. The Python package, its tests and "
+            "both CLIs do not need it; only the CUDA build and GPU runs do.\n"
+            "If you have access, authenticate first (`gh auth login`, or an "
+            "SSH key) and run this command again. See README.md for what "
+            "works without it.\n"
             f"Git reported: {detail}"
         )
     return f"Could not clone the pinned native source from {repository}.\n{detail}"
