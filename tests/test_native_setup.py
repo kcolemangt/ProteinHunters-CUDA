@@ -108,3 +108,74 @@ def test_wrong_tree_leaves_no_partial_checkout(native):
     with pytest.raises(RuntimeError, match="tree does not match"):
         setup.prepare(manifest, fetch=True)
     assert not source.exists()
+
+
+# The native source is in a separate, not-yet-public repository, so the common
+# first experience of this project is a clone that is refused. These cover what
+# that does: it must not hang on a credential prompt, must not surface as a bare
+# exit status, and must not leave a half-checkout behind.
+
+
+def test_a_refused_clone_explains_itself_and_leaves_nothing(native, monkeypatch):
+    _, manifest, source = native
+    data = json.loads(manifest.read_text())
+    data["repository"] = "https://github.invalid/private/native.git"
+    manifest.write_text(json.dumps(data))
+
+    def refuse(command, **kwargs):
+        assert command[:2] == ["git", "clone"]
+        return subprocess.CompletedProcess(
+            command,
+            128,
+            stderr="fatal: could not read Username for 'https://github.invalid': "
+            "terminal prompts disabled\n",
+        )
+
+    monkeypatch.setattr(setup.subprocess, "run", refuse)
+    with pytest.raises(RuntimeError, match="No access to the pinned native source"):
+        setup.prepare(manifest, fetch=True)
+    assert not source.exists()
+
+
+def test_the_clone_refuses_credential_prompts(native, monkeypatch):
+    """Without this the setup script hangs on `Username for 'https://github.com':`.
+
+    A hang is worse than a failure here: it gives the reader nothing to search
+    for and no exit status to act on.
+    """
+    seen = {}
+
+    def capture(command, **kwargs):
+        seen.update(kwargs.get("env") or {})
+        return subprocess.CompletedProcess(command, 128, stderr="boom")
+
+    monkeypatch.setattr(setup.subprocess, "run", capture)
+    _, manifest, _ = native
+    with pytest.raises(RuntimeError):
+        setup.prepare(manifest, fetch=True)
+    assert seen.get("GIT_TERMINAL_PROMPT") == "0"
+    assert "BatchMode=yes" in seen.get("GIT_SSH_COMMAND", "")
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "remote: Repository not found.",
+        "fatal: Authentication failed for 'https://github.com/x/y.git'",
+        "git@github.com: Permission denied (publickey).",
+        "fatal: could not read Username for 'https://github.com'",
+    ],
+)
+def test_access_refusals_are_classified_as_access_refusals(stderr):
+    message = setup._clone_failure("https://example.invalid/native.git", stderr)
+    assert "No access to the pinned native source" in message
+    assert stderr.strip() in message
+
+
+def test_an_unrelated_clone_failure_is_not_blamed_on_access():
+    """Telling someone to authenticate when the disk is full sends them nowhere."""
+    message = setup._clone_failure(
+        "https://example.invalid/native.git", "fatal: write error: No space left"
+    )
+    assert "No access" not in message
+    assert "No space left" in message

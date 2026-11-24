@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -9,11 +10,46 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Git asks for a username on the terminal when an HTTPS remote refuses an
+# anonymous fetch, which turns "you do not have access" into a script that
+# hangs waiting for input nobody knows to give. Refusing the prompt turns it
+# back into an error we can explain.
+NO_PROMPT = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+}
+
+ACCESS_HINTS = (
+    "could not read username",
+    "authentication failed",
+    "permission denied",
+    "repository not found",
+    "terminal prompts disabled",
+    "please make sure you have the correct access rights",
+)
+
 
 def git(source, *args):
     return subprocess.check_output(
         ["git", "-C", str(source), *args], text=True, stderr=subprocess.PIPE
     ).strip()
+
+
+def _clone_failure(repository, stderr):
+    """Say which of the two causes it was, because they need opposite fixes."""
+    detail = (stderr or "").strip()
+    denied = any(hint in detail.lower() for hint in ACCESS_HINTS)
+    if denied:
+        return (
+            f"No access to the pinned native source at {repository}.\n"
+            "That repository is separate from this one and is not public yet, "
+            "so an anonymous clone is refused. The Python package, its tests "
+            "and both CLIs do not need it; only the CUDA build does.\n"
+            "If you have been granted access, authenticate first "
+            "(`gh auth login`, or an SSH key) and run this command again.\n"
+            f"Git reported: {detail}"
+        )
+    return f"Could not clone the pinned native source from {repository}.\n{detail}"
 
 
 def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
@@ -35,7 +71,7 @@ def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
             prefix=".native-fetch-", dir=source.parent
         ) as temp:
             checkout = Path(temp) / "checkout"
-            subprocess.run(
+            clone = subprocess.run(
                 [
                     "git",
                     "clone",
@@ -43,8 +79,13 @@ def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
                     manifest["repository"],
                     str(checkout),
                 ],
-                check=True,
+                check=False,
+                env={**os.environ, **NO_PROMPT},
+                text=True,
+                stderr=subprocess.PIPE,
             )
+            if clone.returncode:
+                raise RuntimeError(_clone_failure(manifest["repository"], clone.stderr))
             subprocess.run(
                 ["git", "-C", str(checkout), "checkout", "--detach", pin], check=True
             )

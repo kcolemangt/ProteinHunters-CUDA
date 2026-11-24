@@ -8,30 +8,51 @@ or scientific equivalence. The project retains the original objectives for publi
 functionality, compatibility, scientific coverage, and performance; incomplete
 capabilities remain requirements.
 
+## What you can run today
+
+The CUDA kernels this project orchestrates live in a **separate repository,
+`yehlincho/proteinhunters-native`, which is not public yet.** Without access to
+it there is nothing to compile, so GPU prediction and design cannot run. Read
+that before you start, because it decides which half of this page applies to
+you.
+
+| What | Needs the native source |
+|---|---|
+| Python package, both CLIs and `--help`, the full API | no |
+| `python -m pytest -q` — 514 pass, 38 skip, synthetic inputs | no |
+| `--dry-run` on any example, to see the exact command | no |
+| `tools/build_native.sh`, `tools/build_gradients.sh` | **yes** |
+| Any real prediction or design run, and every timing below | **yes** |
+
+`tools/setup.sh --skip-build` reports the refusal and leaves a working Python
+environment rather than failing outright, so everything marked "no" above is
+reachable by anyone. If you have been granted access, authenticate first
+(`gh auth login`, or an SSH key) and the same command fetches the pinned
+source.
+
 ## Install
 
-Requires Linux, Git, Python 3.9 or newer, a compatible NVIDIA driver, CUDA Toolkit
-12.8, and a CUDA-compatible C++17 compiler. Set `PH_CXX` and `CUDA_HOME` for your
-installation. The toolkit must provide cuBLAS and `nvtx3/nvToolsExt.h`; see
+Requires Linux, Git and Python 3.9 or newer. Building the native source also
+requires a compatible NVIDIA driver, CUDA Toolkit 12.8, and a CUDA-compatible
+C++17 compiler. Set `PH_CXX` and `CUDA_HOME` for your installation. The toolkit
+must provide cuBLAS and `nvtx3/nvToolsExt.h`; see
 [configuration](docs/configuration.md) if NVTX headers are installed separately.
 Set `CUDA_ARCHS` to your GPU's compute capability digits, for example `80`.
 
 ```sh
 git clone https://github.com/yehlincho/ProteinHunters-Universe.git
 cd ProteinHunters-Universe
-sh tools/setup.sh --skip-build
+sh tools/setup.sh --skip-build      # Python package + pinned native source
 . .venv/bin/activate
+```
+
+That much needs no GPU. With the native source present and a CUDA toolkit
+configured, compile the predictors, MPNN binary and gradient workers:
+
+```sh
 sh tools/build_native.sh
 sh tools/build_gradients.sh
 ```
-
-Setup installs the Python package and fetches the exact native source commit.
-The build commands compile the predictors, MPNN binary, and gradient workers. Both repositories are
-currently private, so Git credentials need access to Universe and
-`yehlincho/proteinhunters-native`.
-
-To install the Python tools and fetch source without compiling, run
-`sh tools/setup.sh --skip-build`. This does not enable GPU execution.
 
 ## Configure weights and MPNN
 
@@ -63,6 +84,11 @@ proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 80 \
 A target, a binder, a model and somewhere to put the result. `percent_x` is the
 default workflow; `--model` stays explicit because the eleven models differ in
 what they support, so choosing one is part of the experiment.
+
+`FTVTVPKDLY...ITVKVNK` is abbreviated for the page; pass the whole sequence.
+Every example here is spelled out in full in
+[`examples/run_proteinhunters.py`](examples/run_proteinhunters.py), and
+`--dry-run` prints the exact command without running it.
 
 The command above is a mini-binder against a protein. The other modalities change
 what the target is, or what the binder starts from, and nothing else:
@@ -408,7 +434,10 @@ proteinhunters-predict --help
 ```
 
 Tests use synthetic inputs and do not require model weights. Optional integration
-checks are skipped when their external checkpoints are not configured.
+checks are skipped when their external checkpoints are not configured: without
+the native source the suite reports 514 passed and 38 skipped, and with it
+built, 547 passed and 5 skipped. A skip here means "this needs something you
+have not configured", never a silent pass.
 
 The suite is also run shuffled, in parallel, under perturbed clocks and one test
 per interpreter, on every push. See [determinism](docs/determinism.md) for what
