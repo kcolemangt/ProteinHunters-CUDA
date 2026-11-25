@@ -1,6 +1,7 @@
 """Fetch and verify the complete native fork pinned by upstream.json."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -72,31 +73,55 @@ def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
             raise RuntimeError(
                 "Native source is missing. Run python tools/prepare_native.py --fetch"
             )
+        # Track the directories this call creates, so a failed fetch leaves the
+        # tree as it found it. An empty native/ is not harmless here: the
+        # package treats native/ as one of the two markers of a complete
+        # checkout, so leaving one behind makes layout.root() resolve
+        # conventional paths to a binary that was never fetched, and the next
+        # command fails deep inside a run instead of saying what is missing.
+        made = []
+        for parent in (source.parent, *source.parent.parents):
+            if parent.exists():
+                break
+            made.append(parent)
         source.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
-            prefix=".native-fetch-", dir=source.parent
-        ) as temp:
-            checkout = Path(temp) / "checkout"
-            clone = subprocess.run(
-                [
-                    "git",
-                    "clone",
-                    "--no-checkout",
-                    manifest["repository"],
-                    str(checkout),
-                ],
-                check=False,
-                env={**os.environ, **NO_PROMPT},
-                text=True,
-                stderr=subprocess.PIPE,
-            )
-            if clone.returncode:
-                raise RuntimeError(_clone_failure(manifest["repository"], clone.stderr))
-            subprocess.run(
-                ["git", "-C", str(checkout), "checkout", "--detach", pin], check=True
-            )
-            verify(checkout, pin, tree)
-            checkout.rename(source)
+        try:
+            return _fetch(manifest, source, pin, tree)
+        except BaseException:
+            for parent in made:
+                with contextlib.suppress(OSError):
+                    parent.rmdir()  # only ever removes it while it is empty
+            raise
+    verify(source, pin, tree)
+    return source
+
+
+def _fetch(manifest, source, pin, tree):
+    """Clone into a temporary directory and move it into place once verified."""
+    with tempfile.TemporaryDirectory(
+        prefix=".native-fetch-", dir=source.parent
+    ) as temp:
+        checkout = Path(temp) / "checkout"
+        clone = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--no-checkout",
+                manifest["repository"],
+                str(checkout),
+            ],
+            check=False,
+            env={**os.environ, **NO_PROMPT},
+            text=True,
+            stderr=subprocess.PIPE,
+        )
+        if clone.returncode:
+            raise RuntimeError(_clone_failure(manifest["repository"], clone.stderr))
+        subprocess.run(
+            ["git", "-C", str(checkout), "checkout", "--detach", pin], check=True
+        )
+        verify(checkout, pin, tree)
+        checkout.rename(source)
     verify(source, pin, tree)
     return source
 

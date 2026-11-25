@@ -37,6 +37,38 @@ def root():
     return None
 
 
+def unresolved_message(missing):
+    """Why the conventional paths could not be filled in, and what to do.
+
+    Three situations reach the same "you must name these paths" error and need
+    different answers, and saying only which flags are unset sends a reader
+    looking for the wrong thing. The common case by far is a fresh checkout
+    whose native source was never fetched, where naming the flags is exactly
+    the wrong advice: there is no binary at any path yet.
+    """
+    named = ", ".join("--" + name.replace("_", "-") for name in sorted(missing))
+    if root() is not None:
+        # In a checkout with native/ present, so the paths were filled in and
+        # something else emptied them - an explicit empty flag, most likely.
+        return f"No path for {named}; pass them explicitly."
+    if (_ROOT / "upstream.json").exists():
+        return (
+            f"No path for {named}.\n"
+            "This is a checkout of the project, but native/ is not in it, so "
+            "there is no fold binary to point at yet and naming the flags will "
+            "not help. Fetch the native source first:\n"
+            "    sh tools/setup.sh --skip-build\n"
+            "That needs access to the separate native repository; README.md "
+            "says what works without it. GPU runs do not."
+        )
+    return (
+        f"No path for {named}.\n"
+        "The package is installed outside a checkout, so there is no native/ "
+        "beside it to resolve against. Pass each path explicitly, or set its "
+        "environment variable; `--help` lists both."
+    )
+
+
 def defaults(model=None):
     """Conventional paths for this checkout, keyed by argparse destination.
 

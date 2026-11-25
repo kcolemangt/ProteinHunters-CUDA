@@ -17,7 +17,7 @@ import numpy as np
 
 from proteinhunters import design_scores
 from proteinhunters.job_spec import binder_strands
-from proteinhunters.layout import apply_defaults
+from proteinhunters.layout import apply_defaults, unresolved_message
 from proteinhunters.metrics import (
     binder_rg,
     design_metric_record,
@@ -213,10 +213,9 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     apply_defaults(args)
-    if not args.binary or not args.weights_root:
-        parser.error(
-            "Set native --binary and --weights-root (or their environment variables)"
-        )
+    unset = [name for name in ("binary", "weights_root") if not getattr(args, name)]
+    if unset:
+        parser.error(unresolved_message(unset))
     if args.bucket < 1:
         parser.error("Bucket must be positive")
 

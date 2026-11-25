@@ -177,6 +177,62 @@ def test_access_refusals_are_classified_as_access_refusals(stderr):
     assert stderr.strip() in message
 
 
+def test_a_failed_fetch_leaves_no_empty_native_directory(tmp_path, monkeypatch):
+    """An empty native/ is worse than none: it looks like a complete checkout.
+
+    `layout.root()` treats native/ as one of the two markers of a checkout, so
+    a leftover empty one makes the CLIs resolve conventional paths to a binary
+    that was never fetched. The clean "fetch the source first" error is then
+    replaced by a traceback from deep inside a run.
+    """
+    manifest = tmp_path / "upstream.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "repository": "https://github.invalid/private/native.git",
+                "commit": "0" * 40,
+                "tree": "1" * 40,
+                "source_directory": "native/runtime",
+            }
+        )
+    )
+
+    def refuse(command, **kwargs):
+        return subprocess.CompletedProcess(command, 128, stderr="Repository not found.")
+
+    monkeypatch.setattr(setup.subprocess, "run", refuse)
+    with pytest.raises(RuntimeError):
+        setup.prepare(manifest, fetch=True)
+    assert not (tmp_path / "native").exists(), "a failed fetch left native/ behind"
+
+
+def test_a_failed_fetch_keeps_a_native_directory_it_did_not_create(
+    tmp_path, monkeypatch
+):
+    """Only clean up what this call made; native/ may hold other checkouts."""
+    manifest = tmp_path / "upstream.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "repository": "https://github.invalid/private/native.git",
+                "commit": "0" * 40,
+                "tree": "1" * 40,
+                "source_directory": "native/runtime",
+            }
+        )
+    )
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native" / "LigandMPNN").mkdir()
+
+    def refuse(command, **kwargs):
+        return subprocess.CompletedProcess(command, 128, stderr="Repository not found.")
+
+    monkeypatch.setattr(setup.subprocess, "run", refuse)
+    with pytest.raises(RuntimeError):
+        setup.prepare(manifest, fetch=True)
+    assert (tmp_path / "native" / "LigandMPNN").is_dir()
+
+
 def test_an_unrelated_clone_failure_is_not_blamed_on_access():
     """Telling someone to authenticate when the disk is full sends them nowhere."""
     message = setup._clone_failure(

@@ -22,7 +22,7 @@ from proteinhunters.hallucination import default_recipe, hallucinate
 from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.job_spec import build as build_job
-from proteinhunters.layout import apply_defaults
+from proteinhunters.layout import apply_defaults, unresolved_message
 from proteinhunters.metrics import (
     binder_apo_holo_rmsd,
     binder_rg,
@@ -1367,10 +1367,10 @@ def main(argv=None):
         not math.isfinite(args.gumbel_scale) or args.gumbel_scale <= 0
     ):
         parser.error("Gumbel scale must be positive and finite")
-    if not all(
-        (args.binary, args.weights_root, args.mpnn_python, args.mpnn_entrypoint)
-    ):
-        parser.error("Specify native binary/weights and MPNN interpreter/entrypoint")
+    needed = ("binary", "weights_root", "mpnn_python", "mpnn_entrypoint")
+    unset = [name for name in needed if not getattr(args, name)]
+    if unset:
+        parser.error(unresolved_message(unset))
     if (
         min(args.designs, args.cycles, args.mpnn_samples) < 1
         or min(args.seed, args.gpu, args.generation_recycles) < 0
