@@ -3,10 +3,15 @@
 CUDA-native structure prediction and sequence design with PercentX, Gumbel, and
 hallucination workflows, iterative MPNN redesign, and explicit quality filters.
 
-This is an experimental implementation. Execution checks do not establish binding
-or scientific equivalence. The project retains the original objectives for public
-functionality, compatibility, scientific coverage, and performance; incomplete
-capabilities remain requirements.
+This is an experimental implementation, version `0.1.0.dev0`. Everything
+measured below is execution speed on one machine: none of it establishes
+binding, design quality, or scientific equivalence to the tools it is compared
+against. Treat an accepted design as a candidate for independent validation,
+not a result.
+
+Where a capability is missing or partial, that is a gap still to be closed
+rather than a decision not to support it. Problems and questions belong in
+[Issues](https://github.com/yehlincho/ProteinHunters-Universe/issues).
 
 ## What you can run today
 
@@ -19,7 +24,7 @@ you.
 | What | Needs the native source |
 |---|---|
 | Python package, both CLIs and `--help`, the full API | no |
-| `python -m pytest -q` — 514 pass, 38 skip, synthetic inputs | no |
+| `python -m pytest -q` — 517 pass, 38 skip, synthetic inputs | no |
 | `--dry-run` on any example, to see the exact command | no |
 | `tools/build_native.sh`, `tools/build_gradients.sh` | **yes** |
 | Any real prediction or design run, and every timing below | **yes** |
@@ -435,8 +440,8 @@ proteinhunters-predict --help
 
 Tests use synthetic inputs and do not require model weights. Optional integration
 checks are skipped when their external checkpoints are not configured: without
-the native source the suite reports 514 passed and 38 skipped, and with it
-built, 547 passed and 5 skipped. A skip here means "this needs something you
+the native source the suite reports 517 passed and 38 skipped, and with it
+built, 550 passed and 5 skipped. A skip here means "this needs something you
 have not configured", never a silent pass.
 
 The suite is also run shuffled, in parallel, under perturbed clocks and one test

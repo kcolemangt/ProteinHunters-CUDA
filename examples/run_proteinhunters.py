@@ -1,15 +1,20 @@
 #!/usr/bin/env python
 """ProteinHunters Universe — one runnable example per modality.
 
-    python examples/run_proteinhunters.py                 # list the examples
-    python examples/run_proteinhunters.py protein_binder  # run one
-    python examples/run_proteinhunters.py --gpu 2 cyclic  # pick the card
+    python examples/run_proteinhunters.py                    # list the examples
+    python examples/run_proteinhunters.py protein_binder     # run one
+    python examples/run_proteinhunters.py --gpu 2 cyclic     # pick the card
+    python examples/run_proteinhunters.py --dry-run cyclic   # print, run nothing
 
 Every example below is a complete command. Nothing points at a binary, a
 weights directory or the MPNN environment: those resolve from the repo
 layout, and `--binary` / `--weights-root` / `--mpnn-python` /
 `--mpnn-entrypoint` / `--featurizer` / `--gradient-binary` are still there
 when a path sits somewhere else.
+
+Running one needs the compiled native source and model weights. `--dry-run`
+does not: it prints the exact command and stops, which is the useful mode
+without a GPU or without access to the native repository. See README.md.
 
 The settings here are sized to finish quickly, not to produce a binder worth
 ordering. A real campaign runs more designs and more cycles.
@@ -166,8 +171,7 @@ def main():
 
     if args.example not in EXAMPLES:
         parser.error(
-            f"unknown example {args.example!r}; choose from "
-            + ", ".join(EXAMPLES)
+            f"unknown example {args.example!r}; choose from " + ", ".join(EXAMPLES)
         )
 
     command = shlex.split(EXAMPLES[args.example])

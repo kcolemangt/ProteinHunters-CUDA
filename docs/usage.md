@@ -29,11 +29,17 @@ has not been made, so they refuse a bonded job.
 Modified residues are not supported anywhere; a job carrying `modifications`
 fails validation.
 
-For antibody design, supply the framework sequence and explicit
-`--binder-type antibody --cdr-positions 26-36,54-61,100-117` with ranges appropriate
-to that sequence. Positions are 1-based inclusive sequence indices. Fixed identities
-are preserved through optimization and redesign. Automatic CDR detection is optional
-and requires an ANARCI installation; explicit ranges do not.
+For antibody design, supply the framework sequence and
+`--binder-type antibody` with `--cdr-positions`. Positions are 1-based
+inclusive indices **into the sequence you passed**, so they are not
+transferable between sequences: the bundled VHH in
+`examples/run_proteinhunters.py` uses `27-34,52-59,98-118`, and those numbers
+are right for that chain and wrong for another one. Take them from ANARCI
+(below) rather than copying an example, and
+`python examples/run_proteinhunters.py --dry-run antibody_cdr` prints the whole
+command without running it. Fixed identities are preserved through
+optimization and redesign. Automatic CDR detection is optional and requires an
+ANARCI installation; explicit ranges do not.
 
 Omit `--cdr-positions` and ANARCI numbers the chain and returns the loops as
 sequence indices, printed before the run starts. `--cdr-definition` selects which
