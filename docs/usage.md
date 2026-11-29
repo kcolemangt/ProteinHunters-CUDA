@@ -67,9 +67,10 @@ Germinal's declared nanobody layout, in `tests/test_antibody_crossref.py`.
 ANARCI runs `hmmscan`, so HMMER must be on `PATH`; when it is absent, or the
 sequence is not recognised as an antibody domain, the run stops with the reason
 rather than guessing ranges.
-Antibody auto-selection requires `abmpnn.pt` in LigandMPNN's `model_params/` directory.
-Supply that checkpoint separately, or explicitly select a checkpoint installed by
-setup with `--mpnn-model soluble_mpnn`.
+Antibody auto-selection requires a converted native ABMPNN checkpoint or
+`abmpnn.pt` in LigandMPNN's `model_params/` directory for the Torch backend.
+Supply that checkpoint separately, or explicitly select a checkpoint installed
+by setup with `--mpnn-model soluble_mpnn`.
 
 Model identifiers include `boltz2`, `alphafold3`, `rosettafold3`, `opendde`,
 `protenix2`, `intellifold2`, `openbind0`, `mol1`, `chai1`, `esmfold2`, and
@@ -92,19 +93,17 @@ confidence arrays for later rescoring. Neither retention setting changes accepta
 Native MPNN is used automatically when its binary and converted startup checkpoint
 are present. Set paths with `--mpnn-native` and `--mpnn-native-weights`, or select
 Torch explicitly with `--no-mpnn-native`.
-Convert locally obtained checkpoints with the native source's
-`mpnn/convert_weights.py`; use checkpoint-specific blob names. The default route
-uses the resident Torch worker. No weights are bundled in either repository.
+Separately obtained ABMPNN and NAMPNN checkpoints can be converted with the
+native source's `mpnn/convert_weights.py`; use checkpoint-specific blob names.
+When the required native checkpoint is absent, the configured resident Torch
+worker is the fallback. Model weights are not bundled with the package.
 
-To enable native ProteinMPNN and SolubleMPNN after setup, convert their checkpoints:
+`tools/setup_mpnn.sh` now prepares native ProteinMPNN, SolubleMPNN and LigandMPNN
+checkpoints and the periodic table when the native source is available. To repeat
+the verified conversion for an existing setup:
 
 ```sh
-mkdir -p native/colabfold-cuda/mpnn/weights
-for checkpoint in proteinmpnn_v_48_020 solublempnn_v_48_020; do
-  .venv-mpnn/bin/python native/colabfold-cuda/mpnn/convert_weights.py \
-    "native/LigandMPNN/model_params/$checkpoint.pt" \
-    "native/colabfold-cuda/mpnn/weights/$checkpoint.bin"
-done
+.venv-mpnn/bin/python tools/convert_mpnn.py
 ```
 
 Use `--designs 10` in one generation command to share predictor and MPNN startup
