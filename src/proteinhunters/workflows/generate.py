@@ -22,7 +22,13 @@ from proteinhunters.hallucination import default_recipe, hallucinate
 from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.job_spec import build as build_job
-from proteinhunters.layout import apply_defaults, unresolved_message
+from proteinhunters.layout import (
+    apply_defaults,
+    unresolved_message,
+)
+from proteinhunters.layout import (
+    root as checkout_root,
+)
 from proteinhunters.metrics import (
     binder_apo_holo_rmsd,
     binder_rg,
@@ -39,7 +45,12 @@ from proteinhunters.workflows.predict import publish_fold
 
 DEFAULT_CF_MPNN = str(
     (
-        Path(os.environ.get("PROTEINHUNTERS_NATIVE_ROOT", "native/colabfold-cuda"))
+        Path(
+            os.environ.get(
+                "PROTEINHUNTERS_NATIVE_ROOT",
+                (checkout_root() or Path.cwd()) / "native/colabfold-cuda",
+            )
+        )
         / "cf-mpnn"
     ).absolute()
 )
@@ -154,6 +165,10 @@ def export_designs(output, template, accepted, target_hash, model):
                 "cycle": row.get("cycle"),
                 "binder_seq": sequence,
                 "binder_length": row.get("binder_length"),
+                "cyclic": bool(
+                    template["sequences"][0].get("protein", {}).get("cyclic")
+                ),
+                "selected_by_public_threshold": True,
             },
         )
         exported.append(str(design))
@@ -1412,7 +1427,23 @@ def main(argv=None):
     requested_length = args.binder_length
     if args.binder_type in ("dna", "rna"):
         if not args.nampnn_entrypoint:
-            parser.error("A dna or rna binder needs --nampnn-entrypoint")
+            available = False
+            if args.mpnn_native and Path(args.mpnn_native).is_file():
+                weights = Path(
+                    args.mpnn_native_weights
+                    or Path(args.mpnn_native).parent / "mpnn/weights"
+                )
+                probe = MpnnNativeSession(args.mpnn_native, weights)
+                available = (
+                    os.access(args.mpnn_native, os.X_OK)
+                    and Path(probe.weights).is_file()
+                    and Path(probe.weights).stat().st_size > 0
+                    and probe.supports("na_mpnn")
+                )
+            if not available:
+                parser.error(
+                    "A dna or rna binder needs --nampnn-entrypoint or a built native NAMPNN checkpoint"
+                )
 
         if args.binder_length in (None, 0):
             args.binder_length = 25
@@ -1474,9 +1505,12 @@ def main(argv=None):
     # refused for a model whose trunk does not read the wrap, which would search and
     # fold the chain open while the job called it closed.
     if args.cyclic:
-        if args.model not in CYCLIC_RELPOS_FEATURE:
+        unsupported = (
+            set([args.model] + (args.cycle_models or [])) - CYCLIC_RELPOS_FEATURE
+        )
+        if unsupported:
             parser.error(
-                f"--cyclic is not available for {args.model!r}: its trunk does not "
+                f"--cyclic is not available for {', '.join(sorted(unsupported))}: its trunk does not "
                 "read the wrapped positional encoding, so the binder would be "
                 "designed open. Qualified models: "
                 + ", ".join(sorted(CYCLIC_RELPOS_FEATURE))
@@ -1547,6 +1581,7 @@ def main(argv=None):
     started = time.perf_counter()
     timing = {"startup_policy": args.worker_startup, "design_seconds": []}
     folders, folder = {}, None
+    export_error = None
     try:
         setup_started = time.perf_counter()
 
@@ -1570,7 +1605,7 @@ def main(argv=None):
         folder = folders[args.model]
 
         redesigner = (
-            args.nampnn_entrypoint
+            (args.nampnn_entrypoint or args.mpnn_entrypoint)
             if args.binder_type in ("dna", "rna")
             else args.mpnn_entrypoint
         )
@@ -1647,6 +1682,19 @@ def main(argv=None):
                 with contextlib.suppress(Exception):
                     session.close()
         complete = len(rows) == args.designs and all(row["complete"] for row in rows)
+        exported = []
+        if accepted:
+            try:
+                exported = export_designs(
+                    args.output, template, accepted, target_hash, args.model
+                )
+            except Exception as error:
+                export_error = error
+                complete = False
+                write(
+                    args.output / "export_failure.json",
+                    {"error": traceback.format_exc()},
+                )
         write(
             args.output / "summary.json",
             {
@@ -1656,6 +1704,8 @@ def main(argv=None):
                 "attempted_initializations": attempted,
                 "requested_designs": args.designs,
                 "all_complete": complete,
+                "exports_complete": export_error is None,
+                "exports": exported,
                 "accepted": len(accepted),
                 "unique_accepted_sequences": len({r["binder_seq"] for r in accepted}),
                 "target_components_unchanged_sha256": target_hash,
@@ -1664,14 +1714,6 @@ def main(argv=None):
             },
         )
 
-        if accepted:
-            try:
-                export_designs(args.output, template, accepted, target_hash, args.model)
-            except Exception:
-                write(
-                    args.output / "export_failure.json",
-                    {"error": traceback.format_exc()},
-                )
         for filename, records, columns in [
             ("summary_all_runs.csv", rows, None),
             ("high_quality_designs.csv", accepted, MAIN_COLUMNS),
@@ -1688,6 +1730,10 @@ def main(argv=None):
                 "worker_timing": timing,
             },
         )
+    if not complete:
+        raise RuntimeError(
+            "Generation or export failed; partial evidence retained"
+        ) from export_error
 
 
 if __name__ == "__main__":

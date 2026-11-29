@@ -6,5 +6,10 @@
   "upstream": {
     "repository": "https://github.com/sokrypton/colabfold-cuda",
     "commit": "8a1c3ea3835c0a584fc2b89ac59e8bbca5a0bd51"
+  },
+  "bundled_source": {
+    "archive": "vendor/colabfold-cuda.tar.gz",
+    "sha256": "ce46498beb8b70d2c60b7122948491118aa8939a2f55a0d64a9d55ac223d3fa0",
+    "commit_object": "vendor/colabfold-cuda.commit"
   }
 }

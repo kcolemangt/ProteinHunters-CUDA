@@ -285,6 +285,87 @@ def test_a_cyclic_job_is_refused_unless_the_bond_is_shown_to_change_the_fold(
         predict.check_design(_cyclic_design(tmp_path, model), model, "self")
 
 
+@pytest.mark.parametrize("model", sorted(generate.GRADIENT_MODELS))
+def test_cyclic_relative_encoding_is_validated_separately_from_an_explicit_bond(
+    tmp_path, model
+):
+    from proteinhunters.gradients import CYCLIC_RELPOS_FEATURE
+
+    design = _cyclic_design(tmp_path, model)
+    job_path = design / "prediction_input.json"
+    job = json.loads(job_path.read_text())
+    del job["bondedAtomPairs"]
+    job["sequences"][0]["protein"]["cyclic"] = True
+    job_path.write_text(json.dumps(job))
+    if model in CYCLIC_RELPOS_FEATURE:
+        predict.check_design(design, model, "self")
+    else:
+        with pytest.raises(ValueError, match="wrapped cyclic positional encoding"):
+            predict.check_design(design, model, "self")
+
+
+def test_export_failure_marks_the_campaign_incomplete_and_fails_the_command(
+    tmp_path, monkeypatch
+):
+    import contextlib
+    import subprocess
+    from types import SimpleNamespace
+
+    @contextlib.contextmanager
+    def started(*args, **kwargs):
+        yield
+
+    def fail_export(*args):
+        raise OSError("export disk full")
+
+    monkeypatch.setattr(
+        subprocess, "check_output", lambda *args, **kwargs: "GPU-fixture"
+    )
+    monkeypatch.setattr(
+        generate, "NativeSession", lambda *args, **kwargs: SimpleNamespace()
+    )
+    monkeypatch.setattr(
+        generate, "MpnnSession", lambda *args, **kwargs: SimpleNamespace()
+    )
+    monkeypatch.setattr(generate, "started_workers", started)
+    monkeypatch.setattr(
+        generate,
+        "one_design",
+        lambda *args, **kwargs: ({"complete": True}, [], [{"binder_seq": "ACD"}]),
+    )
+    monkeypatch.setattr(generate, "export_designs", fail_export)
+    output = tmp_path / "out"
+    with pytest.raises(RuntimeError, match="Generation or export failed"):
+        generate.main(
+            [
+                "--target-seq",
+                "ACDE",
+                "--binder-length",
+                "3",
+                "--model",
+                "boltz2",
+                "--designs",
+                "1",
+                "--output",
+                str(output),
+                "--no-mpnn-native",
+                "--binary",
+                "b",
+                "--weights-root",
+                "w",
+                "--mpnn-python",
+                "p",
+                "--mpnn-entrypoint",
+                "e",
+            ]
+        )
+    summary = json.loads((output / "summary.json").read_text())
+    assert summary["accepted"] == 1
+    assert summary["all_complete"] is False
+    assert summary["exports_complete"] is False
+    assert "export disk full" in (output / "export_failure.json").read_text()
+
+
 def test_the_antibody_redesign_seed_varies_with_both_seed_and_design_index():
     """Its initializer ignores both, so MPNN sampling has to carry the variation."""
     seeds = [

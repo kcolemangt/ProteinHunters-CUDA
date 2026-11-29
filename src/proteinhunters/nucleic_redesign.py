@@ -110,39 +110,48 @@ def redesign_nucleic(
         raise ValueError(
             'chains must be a comma-separated chain-id string, such as "A,B"'
         )
-    entrypoint = Path(entrypoint).absolute()
-    checkpoint = entrypoint.parent.parent / CHECKPOINT
-    for path in (entrypoint, checkpoint, Path(structure)):
+    use_native = native is not None and native.supports("na_mpnn")
+    entrypoint = None if entrypoint is None else Path(entrypoint).absolute()
+    checkpoint = None if entrypoint is None else entrypoint.parent.parent / CHECKPOINT
+    if not use_native and entrypoint is None:
+        raise ValueError("NAMPNN needs an entrypoint or a native NAMPNN checkpoint")
+    required = (
+        (Path(structure),) if use_native else (entrypoint, checkpoint, Path(structure))
+    )
+    for path in required:
         if not Path(path).is_file() or not Path(path).stat().st_size:
             raise FileNotFoundError("Missing or empty NAMPNN input: " + str(path))
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     prepared = output / ("binder" + Path(structure).suffix)
     record_rewrites = concrete_unknowns(structure, prepared, kind)
-    command = [
-        str(python),
-        str(entrypoint),
-        "--seed",
-        str(seed),
-        "--pdb_path",
-        str(prepared.resolve()),
-        "--out_folder",
-        str(output),
-        "--mode",
-        "design",
-        "--model_type",
-        "na_mpnn",
-        "--temperature",
-        str(temperature),
-        "--batch_size",
-        str(samples),
-        "--chains_to_design",
-        chains,
-        "--checkpoint_na_mpnn",
-        str(checkpoint),
-    ]
+    command = (
+        []
+        if use_native
+        else [
+            str(python),
+            str(entrypoint),
+            "--seed",
+            str(seed),
+            "--pdb_path",
+            str(prepared.resolve()),
+            "--out_folder",
+            str(output),
+            "--mode",
+            "design",
+            "--model_type",
+            "na_mpnn",
+            "--temperature",
+            str(temperature),
+            "--batch_size",
+            str(samples),
+            "--chains_to_design",
+            chains,
+            "--checkpoint_na_mpnn",
+            str(checkpoint),
+        ]
+    )
 
-    use_native = native is not None and native.supports("na_mpnn")
     record = {
         "status": "running",
         "kind": kind,
@@ -151,8 +160,8 @@ def redesign_nucleic(
         "chains": chains,
         "samples": samples,
         "temperature": temperature,
-        "entrypoint_sha256": sha256(entrypoint),
-        "checkpoint_sha256": None if worker else sha256(checkpoint),
+        "entrypoint_sha256": None if use_native else sha256(entrypoint),
+        "checkpoint_sha256": None if use_native or worker else sha256(checkpoint),
         "structure_sha256": sha256(structure),
         "worker_policy": (
             "cf-mpnn resident"

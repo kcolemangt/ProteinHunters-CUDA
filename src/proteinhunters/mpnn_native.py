@@ -117,7 +117,8 @@ class MpnnNativeSession:
             and not (self.weights_dir / "periodic_table.bin").is_file()
         ):
             return False
-        return (self.weights_dir / self.blob_name(checkpoint)).is_file()
+        blob = self.weights_dir / self.blob_name(checkpoint)
+        return blob.is_file() and blob.stat().st_size > 0
 
     def design(
         self,

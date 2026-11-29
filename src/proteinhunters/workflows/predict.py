@@ -16,6 +16,7 @@ import gemmi
 import numpy as np
 
 from proteinhunters import design_scores
+from proteinhunters.gradients import CYCLIC_RELPOS_FEATURE
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.layout import apply_defaults, unresolved_message
 from proteinhunters.metrics import (
@@ -84,14 +85,19 @@ def check_design(design, model, role):
     origin = config.get("model", config.get("recipe", {}).get("model"))
     if not origin or (origin == model) != (role == "self"):
         raise ValueError("Prediction model does not match declared validation role")
-    if (
-        config.get("cyclic") or job.get("bondedAtomPairs")
-    ) and model not in BONDED_READERS:
+    if job.get("bondedAtomPairs") and model not in BONDED_READERS:
         raise ValueError(
             f"{model!r} does not read a polymer-polymer bond: the macrocycle would "
             "be folded open while the job declared it closed. Qualified models: "
             + ", ".join(sorted(BONDED_READERS))
         )
+    cyclic_relpos = entity[kind].get("cyclic", False)
+    if (cyclic_relpos or config.get("cyclic")) and not job.get("bondedAtomPairs"):
+        if model not in CYCLIC_RELPOS_FEATURE:
+            raise ValueError(
+                f"{model!r} does not support wrapped cyclic positional encoding. "
+                "Qualified models: " + ", ".join(sorted(CYCLIC_RELPOS_FEATURE))
+            )
     validation = {
         "originating_model": origin,
         "prediction_model": model,

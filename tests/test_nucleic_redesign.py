@@ -197,7 +197,10 @@ def test_a_resident_worker_runs_the_request_instead_of_a_subprocess(tmp_path):
     assert "--chains_to_design" in worker.calls[0]
 
 
-def test_cf_mpnn_serves_nampnn_when_the_session_has_its_weights(tmp_path):
+@pytest.mark.parametrize("python_source", [True, False])
+def test_cf_mpnn_serves_nampnn_when_the_session_has_its_weights(
+    tmp_path, python_source
+):
     """The native path returns the binder chain only, decoded out of NAMPNN's alphabet."""
 
     class Native:
@@ -223,6 +226,10 @@ def test_cf_mpnn_serves_nampnn_when_the_session_has_its_weights(tmp_path):
     checkpoint = tmp_path / CHECKPOINT
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_text("w")
+    if not python_source:
+        entrypoint.unlink()
+        checkpoint.unlink()
+        entrypoint = None
     structure = tmp_path / "s.cif"
     structure.write_text("data_x\n_cell.length_a 1\n")
     blob = tmp_path / "weights"

@@ -5,7 +5,6 @@ here rather than in a user's first run.
 """
 
 import importlib.util
-import re
 import shlex
 from pathlib import Path
 
@@ -60,35 +59,6 @@ def test_the_cyclic_example_names_a_model_that_closes_the_ring():
     args = build_parser().parse_args(shlex.split(EXAMPLES["cyclic"])[1:])
     assert args.cyclic
     assert args.model in CYCLIC_RELPOS_FEATURE
-
-
-def test_the_readme_test_counts_describe_one_suite():
-    """README.md quotes pass/skip counts; they go stale as tests are added.
-
-    The two pairs it quotes - with the native source and without - describe the
-    same suite under different configuration, so they must sum to the same
-    total. Updating one and leaving the other is the likely drift, and this
-    catches it.
-
-    Deliberately NOT compared against the running session's collected count,
-    though that would be the stronger check: `len(session.items)` is 1 under
-    the isolation job, doubled under --count=2 and a fraction under xdist, so
-    the guard would fail in three CI jobs for reasons that have nothing to do
-    with the README. An environment-dependent guard is the thing this suite
-    spent its effort removing.
-
-    When a count does change, re-measure both: run the suite in a checkout with
-    native/ and in one without. A first pass at this README quoted the
-    with-native numbers as though they were what a reader without it sees.
-    """
-    readme = (ROOT / "README.md").read_text()
-    pairs = re.findall(r"(\d+)\s+pass(?:ed)?[^.\n]*?(\d+)\s+skip(?:ped)?", readme)
-    assert len(pairs) >= 2, "README no longer states both counts; update this guard"
-    totals = {int(passed) + int(skipped) for passed, skipped in pairs}
-    assert len(totals) == 1, (
-        f"README's pass/skip pairs {pairs} describe suites of different sizes "
-        f"{sorted(totals)}; they are the same suite, so re-measure both."
-    )
 
 
 def test_no_example_names_a_path_the_checkout_resolves():

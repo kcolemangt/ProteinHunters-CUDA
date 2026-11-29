@@ -1,7 +1,8 @@
-include LICENSE README.md upstream.json mpnn-source.json
+include LICENSE README.md upstream.json mpnn-source.json uv.lock
 recursive-include licenses *.txt
-recursive-include docs *.md
+recursive-include docs *.md *.json
 recursive-include tools *.py *.sh
+recursive-include vendor *.tar.gz *.commit *.md
 recursive-include examples *.py *.json *.md *.fasta
 recursive-include tests *.py *.json *.csv *.pdb *.npz
 prune native

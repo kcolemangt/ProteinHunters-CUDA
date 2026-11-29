@@ -2,10 +2,12 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -86,6 +88,8 @@ def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
             made.append(parent)
         source.parent.mkdir(parents=True, exist_ok=True)
         try:
+            if manifest.get("bundled_source"):
+                return _restore_bundle(manifest_path.parent, manifest, source)
             return _fetch(manifest, source, pin, tree)
         except BaseException:
             for parent in made:
@@ -93,6 +97,81 @@ def prepare(manifest_path=ROOT / "upstream.json", *, source=None, fetch=False):
                     parent.rmdir()  # only ever removes it while it is empty
             raise
     verify(source, pin, tree)
+    return source
+
+
+def _restore_bundle(root, manifest, source):
+    """Restore a one-commit checkout from the shipped, verified source export.
+
+    Only regular files and directories are accepted. Extracting files ourselves
+    avoids tar's links and special files, including on Python versions predating
+    extraction filters. Verification happens before the checkout is moved into
+    place; an invalid bundle never falls back to an unverified network fetch.
+    """
+    bundle = manifest["bundled_source"]
+    archive = root / bundle["archive"]
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != bundle["sha256"]:
+        raise ValueError("Bundled native source SHA-256 mismatch")
+    commit = (root / bundle["commit_object"]).read_bytes()
+    header = f"commit {len(commit)}\0".encode()
+    if hashlib.sha1(header + commit).hexdigest() != manifest["commit"]:
+        raise ValueError("Bundled native commit object does not match upstream.json")
+    with tempfile.TemporaryDirectory(
+        prefix=".native-bundle-", dir=source.parent
+    ) as tmp:
+        checkout = Path(tmp) / "checkout"
+        checkout.mkdir()
+        seen, total = set(), 0
+        with tarfile.open(archive, "r:gz") as stream:
+            for member in stream:
+                parts = Path(member.name).parts
+                if (
+                    not parts
+                    or Path(member.name).is_absolute()
+                    or any(part in ("..", ".git") for part in parts)
+                    or member.name in seen
+                    or not (member.isdir() or member.isfile())
+                ):
+                    raise ValueError("Unsafe bundled source member: " + member.name)
+                seen.add(member.name)
+                total += member.size
+                if total > 128 * 1024 * 1024:
+                    raise ValueError("Bundled native source exceeds 128 MiB")
+                destination = checkout / member.name
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                else:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with stream.extractfile(member) as content:
+                        destination.write_bytes(content.read())
+                    destination.chmod(0o755 if member.mode & 0o111 else 0o644)
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        git(checkout, "config", "core.autocrlf", "false")
+        git(checkout, "config", "core.filemode", "true")
+        git(checkout, "add", "--force", "--all")
+        if git(checkout, "write-tree") != manifest["tree"]:
+            raise ValueError("Bundled native source tree does not match upstream.json")
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(checkout),
+                "hash-object",
+                "-w",
+                "-t",
+                "commit",
+                "--stdin",
+            ],
+            input=commit,
+            stdout=subprocess.PIPE,
+            check=True,
+        )
+        # The export intentionally omits history. Mark this exact commit shallow
+        # so ordinary Git operations do not try to walk its absent parent.
+        (checkout / ".git" / "shallow").write_text(manifest["commit"] + "\n")
+        git(checkout, "update-ref", "HEAD", manifest["commit"])
+        verify(checkout, manifest["commit"], manifest["tree"])
+        checkout.rename(source)
     return source
 
 

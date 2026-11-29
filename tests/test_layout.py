@@ -93,3 +93,14 @@ def test_the_root_marker_is_the_repository_rather_than_any_parent(
     assert layout.root() is None, "native/ missing is still not a checkout"
     (tmp_path / "native").mkdir()
     assert layout.root() == tmp_path
+
+
+def test_an_installed_wheel_can_use_an_explicit_checkout(
+    checkout, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("PROTEINHUNTERS_ROOT", str(checkout))
+    monkeypatch.setattr(layout, "_ROOT", tmp_path / "site-packages")
+    assert layout.root() == checkout
+    assert (
+        layout.defaults("boltz2")["binary"] == checkout / "native/colabfold-cuda/cf-af3"
+    )

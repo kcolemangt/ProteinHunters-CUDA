@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proteinhunters-universe"
-version = "0.1.0.dev0"
+version = "0.1.0a1"
 description = "ProteinHunters Universe: experimental CUDA-native protein design workflows"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -15,6 +15,7 @@ license-files = ["LICENSE", "licenses/*"]
 [project.scripts]
 proteinhunters-generate = "proteinhunters.workflows.generate:main"
 proteinhunters-predict = "proteinhunters.workflows.predict:main"
+proteinhunters-doctor = "proteinhunters.doctor:main"
 
 [project.urls]
 Repository = "https://github.com/yehlincho/ProteinHunters-Universe"

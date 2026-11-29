@@ -2,8 +2,9 @@
 
 The Python implementation is MIT licensed; see `LICENSE`.
 The native runtime is derived from colabfold-cuda under its Beer-Ware notice,
-preserved in `licenses/colabfold-cuda.txt` and the native repository's `LICENSE`.
+preserved in `licenses/colabfold-cuda.txt` and the bundled source's `LICENSE`.
 `upstream.json` records source identity and upstream attribution.
+The source export contains no model checkpoints or compiled binaries.
 
 LigandMPNN source is fetched separately under its upstream MIT license; setup
 preserves that license in the checkout. Model checkpoints are not distributed

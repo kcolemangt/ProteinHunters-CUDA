@@ -98,6 +98,33 @@ def test_a_missing_blob_falls_through_instead_of_substituting(tmp_path):
     assert native.supports("protein_mpnn", "proteinmpnn_v_48_020.pt") is True
 
 
+def test_native_redesign_requires_no_unused_python_source_or_checkpoint(tmp_path):
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "solublempnn_v_48_020.bin").write_text("b")
+    native = Native(weights, ["GGG"])
+    sequences, record = redesign(
+        backbone(tmp_path / "b.pdb"),
+        tmp_path / "out",
+        python="not-installed",
+        entrypoint=None,
+        model_type="soluble_mpnn",
+        seed=1,
+        samples=1,
+        native_worker=native,
+        environment={},
+    )
+    assert sequences == ["GGG"]
+    assert record["entrypoint_sha256"] is None
+    assert record["checkpoint_sha256"] is None
+    assert record["native_request"]["blob_sha256"]
+
+
+def test_an_empty_native_checkpoint_is_not_supported(tmp_path):
+    (tmp_path / "abmpnn.bin").touch()
+    assert not Native(tmp_path, []).supports("protein_mpnn", "abmpnn.pt")
+
+
 def test_ligand_mpnn_declines_without_the_periodic_table(tmp_path):
     """Its node features read the table; without it the atom context is silently wrong."""
     weights = tmp_path / "weights"

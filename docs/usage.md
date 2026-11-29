@@ -7,9 +7,10 @@ results CSV column order are retained.
 Inputs use AF3-format JSON: binder chain A first, followed by target components.
 Supported routes include protein, antibody, DNA, and RNA binders. Unsupported
 conditioning/model combinations fail validation rather than ignoring inputs.
-Nucleic binders require a separate NAMPNN entrypoint through
-`--nampnn-entrypoint`, with its `models/design_model/s_19137.pt` checkpoint;
-the LigandMPNN setup does not supply NAMPNN.
+Nucleic binders use native NAMPNN when its converted checkpoint is configured.
+Otherwise supply a separate NAMPNN entrypoint through `--nampnn-entrypoint`, with
+its `models/design_model/s_19137.pt` checkpoint. LigandMPNN setup does not supply
+NAMPNN. A native run does not require an unused Python NAMPNN checkout.
 
 Targets may be protein, ligand (`--ligand-ccd`/`--ligand-smiles`), DNA or RNA
 (`--nucleic-seq` with `--nucleic-type`). A DNA or RNA target is read by the

@@ -107,10 +107,19 @@ def redesign(
         raise ValueError("Invalid MPNN seed/sample count")
     if not math.isfinite(temperature) or temperature <= 0:
         raise ValueError("Invalid MPNN temperature")
-    entrypoint = Path(entrypoint).resolve()
     architecture, checkpoint_name = CHECKPOINTS[model_type]
-    checkpoint = entrypoint.parent / "model_params" / checkpoint_name
-    if not entrypoint.is_file() or not checkpoint.is_file():
+    use_native = native_worker is not None and native_worker.supports(
+        architecture, checkpoint_name
+    )
+    entrypoint = None if entrypoint is None else Path(entrypoint).resolve()
+    checkpoint = (
+        None
+        if entrypoint is None
+        else entrypoint.parent / "model_params" / checkpoint_name
+    )
+    if not use_native and (
+        entrypoint is None or not entrypoint.is_file() or not checkpoint.is_file()
+    ):
         raise FileNotFoundError("MPNN entrypoint or selected checkpoint is missing")
     st = gemmi.read_structure(str(structure))
     if len(st) != 1 or not len(st[0]) or st[0][0].name != "A":
@@ -130,31 +139,35 @@ def redesign(
 
     pdb_bytes = _unk_to_gly(st.make_pdb_string()).encode()
     pdb.write_bytes(pdb_bytes)
-    command = [
-        str(python),
-        str(entrypoint),
-        "--seed",
-        str(seed),
-        "--pdb_path",
-        str(pdb),
-        "--out_folder",
-        str(output),
-        "--model_type",
-        architecture,
-        "--checkpoint_" + architecture,
-        str(checkpoint),
-        "--temperature",
-        str(temperature),
-        "--batch_size",
-        str(samples),
-        "--chains_to_design",
-        "A",
-    ]
-    if omit:
+    command = (
+        []
+        if use_native
+        else [
+            str(python),
+            str(entrypoint),
+            "--seed",
+            str(seed),
+            "--pdb_path",
+            str(pdb),
+            "--out_folder",
+            str(output),
+            "--model_type",
+            architecture,
+            "--checkpoint_" + architecture,
+            str(checkpoint),
+            "--temperature",
+            str(temperature),
+            "--batch_size",
+            str(samples),
+            "--chains_to_design",
+            "A",
+        ]
+    )
+    if omit and not use_native:
         command.extend(["--omit_AA", omit])
-    if bias:
+    if bias and not use_native:
         command.extend(["--bias_AA", bias])
-    if fixed:
+    if fixed and not use_native:
         command.extend(
             ["--fixed_residues", " ".join(f"A{binder[i].seqid}" for i in sorted(fixed))]
         )
@@ -169,10 +182,10 @@ def redesign(
         "fixed_identities": fixed,
         "input_sha256": sha256(structure),
         "prepared_pdb_sha256": hashlib.sha256(pdb_bytes).hexdigest(),
-        "entrypoint_sha256": sha256(entrypoint),
-        "checkpoint_sha256": None if worker else sha256(checkpoint),
+        "entrypoint_sha256": None if use_native else sha256(entrypoint),
+        "checkpoint_sha256": None if use_native or worker else sha256(checkpoint),
         "mpnn_source_hashes": None
-        if worker
+        if use_native or worker
         else {p.name: sha256(p) for p in sorted(entrypoint.parent.glob("*.py"))},
         "retention": retention,
         "backbone_write_policy": "suppressed"

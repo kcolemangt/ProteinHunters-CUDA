@@ -8,5 +8,11 @@
     "ligandmpnn_v_32_010_25.pt": "161cd264061fda9680cbb940255522ae42f2966c552d045d87913d9452a80970"
   },
   "tree": "d1f6f14ed7f3b99f707abd340089d3efdf985f5c",
-  "source_directory": "native/LigandMPNN"
+  "source_directory": "native/LigandMPNN",
+  "native_checkpoints": {
+    "solublempnn_v_48_020.bin": "2a0c1e135fcace21d52e606f902aa6818bc12415326939ff444bfb7a4877aa1c",
+    "proteinmpnn_v_48_020.bin": "e9d81df52c867b7837ecb670f1527395ef5a87106b5b226ee505467dd16cf559",
+    "ligandmpnn_v_32_010_25.bin": "edf24ed2b94aabc6d3fe98f9e7b3018f0c02c3ef2ebda3ae2fcbaa4f7520cef1",
+    "periodic_table.bin": "d68ffc93d5fff58dedd94734571c9025488df77a5457fc56aa0f673746d77ef0"
+  }
 }

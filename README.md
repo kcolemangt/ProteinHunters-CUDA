@@ -3,7 +3,7 @@
 CUDA-native structure prediction and sequence design with PercentX, Gumbel, and
 hallucination workflows, iterative MPNN redesign, and explicit quality filters.
 
-This is an experimental implementation, version `0.1.0.dev0`. Everything
+This is an experimental alpha, version `0.1.0a1`. Everything
 measured below is execution speed on one machine: none of it establishes
 binding, design quality, or scientific equivalence to the tools it is compared
 against. Treat an accepted design as a candidate for independent validation,
@@ -15,25 +15,23 @@ rather than a decision not to support it. Problems and questions belong in
 
 ## What you can run today
 
-The CUDA kernels this project orchestrates live in a **separate repository,
-`yehlincho/proteinhunters-native`, which is not public yet.** Without access to
-it there is nothing to compile, so GPU prediction and design cannot run. Read
-that before you start, because it decides which half of this page applies to
-you.
+The source checkout and source distribution include the exact native CUDA source
+in `vendor/colabfold-cuda.tar.gz`, with its original license. Setup restores and
+verifies the pinned Git commit and source tree **offline**. Access to the separate
+native development repository is not required. Checkpoints and compiled binaries
+are external; a CUDA toolkit and a compatible GPU are needed for GPU workflows.
 
-| What | Needs the native source |
+| What | Requirements |
 |---|---|
-| Python package, both CLIs and `--help`, the full API | no |
-| `python -m pytest -q` — 517 pass, 38 skip, synthetic inputs | no |
-| `--dry-run` on any example, to see the exact command | no |
-| `tools/build_native.sh`, `tools/build_gradients.sh` | **yes** |
-| Any real prediction or design run, and every timing below | **yes** |
+| Python package, CLI help, unit tests, example `--dry-run` | Python dependencies |
+| Native build | Bundled source, Git, CUDA toolkit and C++ compiler |
+| Prediction | Built predictor, model checkpoints, NVIDIA GPU |
+| Generation | Prediction prerequisites and a matching MPNN checkpoint/backend |
+| Antibody auto-numbering | Optional ANARCI package and HMMER on `PATH` |
 
-`tools/setup.sh --skip-build` reports the refusal and leaves a working Python
-environment rather than failing outright, so everything marked "no" above is
-reachable by anyone. If you have been granted access, authenticate first
-(`gh auth login`, or an SSH key) and the same command fetches the pinned
-source.
+The integrated model/workflow matrix is available through
+`proteinhunters-doctor --list-models`. The [release notes](docs/release.md) distinguish
+execution checks from scientific qualification and list the remaining limitations.
 
 ## Install
 
@@ -47,9 +45,22 @@ Set `CUDA_ARCHS` to your GPU's compute capability digits, for example `80`.
 ```sh
 git clone https://github.com/yehlincho/ProteinHunters-Universe.git
 cd ProteinHunters-Universe
-sh tools/setup.sh --skip-build      # Python package + pinned native source
+sh tools/setup.sh --skip-build      # Uses uv when available; restores native source offline
 . .venv/bin/activate
 ```
+
+For an explicitly locked uv installation:
+
+```sh
+uv sync --locked --extra test
+uv run --locked python tools/prepare_native.py --fetch
+uv run --locked proteinhunters-doctor --list-models
+```
+
+Use `uv sync --locked --extra test --extra antibody` to add antibody auto-numbering.
+Install HMMER separately and put `hmmscan` on `PATH`. Explicit `--cdr-positions`
+works without either optional tool. `PH_INSTALLER=pip` selects the pip fallback
+in `tools/setup.sh`; that fallback uses the dependency ranges rather than `uv.lock`.
 
 That much needs no GPU. With the native source present and a CUDA toolkit
 configured, compile the predictors, MPNN binary and gradient workers:
@@ -57,6 +68,7 @@ configured, compile the predictors, MPNN binary and gradient workers:
 ```sh
 sh tools/build_native.sh
 sh tools/build_gradients.sh
+proteinhunters-doctor --model boltz2 --gpu 0
 ```
 
 ## Configure weights and MPNN
@@ -76,13 +88,24 @@ MPNN setup uses Python 3.10 by default, creates `.venv-mpnn`, and fetches a pinn
 LigandMPNN checkout and checksum-verified checkpoints from its upstream source.
 Set `PH_MPNN_PYTHON` to another compatible Python 3.10 or 3.11 interpreter if needed.
 The separate environment keeps PyTorch dependencies out of the core package.
+When the native source is prepared, setup also converts the three verified public
+MPNN checkpoints and the periodic table for `cf-mpnn`. Generation automatically
+uses that backend; the Torch interpreter and Python checkpoint files are then
+unnecessary at runtime. To convert an existing setup explicitly:
+
+```sh
+.venv-mpnn/bin/python tools/convert_mpnn.py
+```
+
+ABMPNN and NAMPNN checkpoints are obtained separately; the three public checkpoints
+above do not substitute for them.
 
 ## Generate
 
 A binder against PD-L1:
 
 ```sh
-proteinhunters-generate --target-seq FTVTVPKDLY...ITVKVNK --binder-length 80 \
+proteinhunters-generate --target-seq FTVTVPKDLYVVEYGSNMTIECKFPVEKQLDLAALIVYWEMEDKNIIQFVHGEEDLKVQHSSYRQRARLLKDQLSLGNAALQITDVKLQDAGVYRCMISYGGADYKRITVKVNK --binder-length 80 \
   --model boltz2 --output runs/example
 ```
 
@@ -146,7 +169,8 @@ python examples/run_proteinhunters.py --dry-run dna_target
 `--cyclic` is offered for the six models whose trunk reads the wrap; the CLI
 names them if the chosen model is not one of them. DNA and RNA *binders*, rather
 than targets, are designed by NAMPNN, which ships separately: add
-`--binder-type dna|rna` and `--nampnn-entrypoint <path>/inference/run.py`.
+`--binder-type dna|rna`, with native NAMPNN weights or
+`--nampnn-entrypoint <path>/inference/run.py` for the Python backend.
 
 The fold binary, the weights directory, the MPNN environment, the featuriser and
 the gradient worker are resolved from the checkout, so a command only names what
@@ -438,11 +462,21 @@ proteinhunters-generate --help
 proteinhunters-predict --help
 ```
 
-Tests use synthetic inputs and do not require model weights. Optional integration
-checks are skipped when their external checkpoints are not configured: without
-the native source the suite reports 517 passed and 38 skipped, and with it
-built, 550 passed and 5 skipped. A skip here means "this needs something you
-have not configured", never a silent pass.
+Tests use synthetic inputs and do not require model weights. Optional checks
+report their skip reasons with `python -m pytest -q -rs`. ANARCI/HMMER and AbNumber
+enable additional antibody checks; perturbation harness tests run in their matching
+CI modes. A skipped check is not evidence that the capability passed.
+
+For real GPU execution checks, choose an available physical GPU explicitly:
+
+```sh
+python tools/validate_gpu.py --gpu 0 --extended --output runs/gpu-validation
+```
+
+This checks the supported model/workflow combinations and additional input
+modalities. It preserves every attempt and the normal acceptance thresholds,
+reports unsupported combinations separately, and exits nonzero on failure.
+The output directory must be new. See [release validation](docs/release.md).
 
 The suite is also run shuffled, in parallel, under perturbed clocks and one test
 per interpreter, on every push. See [determinism](docs/determinism.md) for what

@@ -20,6 +20,7 @@ is nothing to point at and `defaults()` returns nothing, leaving the flag and
 the environment variable as the only ways to say where things are.
 """
 
+import os
 from pathlib import Path
 
 from proteinhunters.gradients import EF2_FEATURE
@@ -32,8 +33,9 @@ _MARKERS = ("upstream.json", "native")
 
 def root():
     """The checkout this package was imported from, or None if it is not one."""
-    if all((_ROOT / marker).exists() for marker in _MARKERS):
-        return _ROOT
+    base = Path(os.environ.get("PROTEINHUNTERS_ROOT", _ROOT)).expanduser().resolve()
+    if all((base / marker).exists() for marker in _MARKERS):
+        return base
     return None
 
 
@@ -58,8 +60,8 @@ def unresolved_message(missing):
             "there is no fold binary to point at yet and naming the flags will "
             "not help. Fetch the native source first:\n"
             "    sh tools/setup.sh --skip-build\n"
-            "That needs access to the separate native repository; README.md "
-            "says what works without it. GPU runs do not."
+            "Official source archives include the pinned native source; setup "
+            "restores it offline. Then build it and supply model weights."
         )
     return (
         f"No path for {named}.\n"

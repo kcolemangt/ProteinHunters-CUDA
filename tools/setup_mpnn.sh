@@ -57,5 +57,13 @@ for name, expected in manifest['checkpoints'].items():
             temporary.unlink()
 print('MPNN environment and checkpoints ready')
 PY
+# Convert only the pinned, checksum-verified public checkpoints. The native
+# runtime then needs neither Torch nor an unused Python checkpoint at inference.
+if [ -f "$ROOT/native/colabfold-cuda/mpnn/convert_weights.py" ]; then
+    "$VENV/bin/python" "$ROOT/tools/convert_mpnn.py"
+else
+    echo "Native source not prepared; the Torch MPNN backend is ready."
+    echo "After core setup, run: $VENV/bin/python $ROOT/tools/convert_mpnn.py"
+fi
 echo "MPNN interpreter: $VENV/bin/python"
 echo "MPNN entrypoint: $ROOT/native/LigandMPNN/run.py"

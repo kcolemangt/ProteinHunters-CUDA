@@ -8,13 +8,22 @@ case "$MODE" in
     *) echo "Usage: sh tools/setup.sh [--skip-build]" >&2; exit 2 ;;
 esac
 VENV=${PH_VENV:-$ROOT/.venv}
-"${PH_PYTHON:-python3}" -m venv "$VENV"
-"$VENV/bin/python" -m pip install --upgrade pip
-"$VENV/bin/python" -m pip install "$ROOT[test]"
-# The native source lives in a separate repository, which not every reader of
-# this one can clone. A build genuinely needs it, so that stays fatal;
-# --skip-build does not, and throwing away a working Python environment over it
-# helped nobody.
+INSTALLER=${PH_INSTALLER:-auto}
+case "$INSTALLER" in
+    auto) if command -v uv >/dev/null 2>&1; then INSTALLER=uv; else INSTALLER=pip; fi ;;
+    uv|pip) ;;
+    *) echo "PH_INSTALLER must be auto, uv or pip" >&2; exit 2 ;;
+esac
+if [ "$INSTALLER" = uv ]; then
+    UV_PROJECT_ENVIRONMENT="$VENV" uv sync --project "$ROOT" --locked --extra test \
+        --python "${PH_PYTHON:-python3}"
+else
+    "${PH_PYTHON:-python3}" -m venv "$VENV"
+    "$VENV/bin/python" -m pip install --upgrade pip
+    "$VENV/bin/python" -m pip install "$ROOT[test]"
+fi
+# Official source archives restore the bundled native pin offline. Older
+# manifests without a bundle can still fetch their pinned remote.
 NATIVE=ready
 if ! "$VENV/bin/python" "$ROOT/tools/prepare_native.py" --fetch; then
     if [ "$MODE" = build ]; then
@@ -38,5 +47,6 @@ if [ "$NATIVE" = missing ]; then
     echo "Needs the native source: tools/build_native.sh, tools/build_gradients.sh"
     echo "and any GPU prediction or design run."
 else
-    echo "Model weights and the separate MPNN Torch environment must be supplied before GPU inference."
+    echo "Supply model weights and MPNN checkpoints before GPU inference."
+    echo "Check prerequisites: $VENV/bin/proteinhunters-doctor --root $ROOT --model boltz2"
 fi

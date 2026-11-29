@@ -1,0 +1,26 @@
+tree 98912692d048fedbac768e4e889b5a94badddf98
+parent 24c5e7e8a8e1c49c759be00f65a662a6dcf3fb6e
+author yehlincho <101186177+yehlincho@users.noreply.github.com> 1795411311 -0500
+committer yehlincho <101186177+yehlincho@users.noreply.github.com> 1795411311 -0500
+
+Wrap the relative positional encoding for a cyclic chain
+
+A chain marked cyclic now has its sequence separation taken the short way
+round: residue 1 sits one step from residue L rather than L-1 steps away.
+This is AfCycDesign's cyclic offset, applied to the positional encoding
+rather than through an explicit bond, so the whole polymer is conditioned
+as closed instead of two atoms being tied together.
+
+An alphafold3 protein chain accepts "cyclic": true. The featuriser turns
+that into a per-token wrap length, batch.features.cyclicPeriod, zero for a
+linear chain, and relativeEncodingK wraps the separation when it is set.
+The pointer defaults to null and the feature is read through M.has, so a
+feature archive written before this change still folds exactly as it did.
+
+relativeEncodingK is shared by the trunk, the confidence head and the
+gradient worker, which includes af3/src/trunk.cuh, so a cyclic search and
+its refold see the same encoding. chai1 takes chaiRelativeEncodingK and
+ESMFold2 has its own trunk; neither is touched here, so neither should be
+offered cyclic conditioning.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>

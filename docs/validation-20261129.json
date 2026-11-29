@@ -1,0 +1,339 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0a1",
+  "date": "2026-11-29",
+  "scope": "Execution and release engineering; no scientific equivalence or experimental binding claim",
+  "source_sha256": "dd3c06fc6446c51974f3b0915cb8cbe5307c9b0828592f300d25e6523669345c",
+  "native_source": {
+    "commit": "395d060fd925ed5075020bdb360af73433c2ade0",
+    "tree": "98912692d048fedbac768e4e889b5a94badddf98",
+    "bundle_sha256": "ce46498beb8b70d2c60b7122948491118aa8939a2f55a0d64a9d55ac223d3fa0",
+    "offline_restore_verified": true
+  },
+  "environment": {
+    "gpu": "NVIDIA A100 80GB PCIe",
+    "driver": "555.52.04",
+    "cuda_toolkit": "12.8",
+    "host_compiler": "GCC 12.4.0",
+    "uv": "0.8.13"
+  },
+  "python_checks": [
+    {
+      "python": "3.12.14",
+      "configuration": "All optional antibody checks, including ANARCI, HMMER and AbNumber",
+      "passed": 587,
+      "skipped": 5,
+      "skip_reason": "Perturbation-mode tests, exercised separately"
+    },
+    {
+      "python": "3.9.7",
+      "configuration": "NumPy 1.26.4, Gemmi 0.7.0, pytest 8.0.0",
+      "passed": 556,
+      "skipped": 36,
+      "skip_reason": "Optional antibody tools absent and perturbation modes unselected"
+    },
+    {
+      "python": "3.12.14",
+      "configuration": "Fresh source archive, locked core/test install, native source restored offline",
+      "passed": 555,
+      "skipped": 37,
+      "skip_reason": "Optional antibody tools and native MPNN inventory absent; perturbation modes unselected"
+    }
+  ],
+  "perturbation_checks": {
+    "clock": true,
+    "rng": true,
+    "uuid": true,
+    "threads": true,
+    "note": "Full-suite modes ran before the four conversion tests were added; final full suite and Python 3.9 checks include those tests"
+  },
+  "gpu_checks": {
+    "complete": true,
+    "cases": [
+      {
+        "case": "alphafold3-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "alphafold3-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "alphafold3-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-percent_x",
+        "complete": true,
+        "accepted": 1
+      },
+      {
+        "case": "boltz2-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-hallucination",
+        "complete": true,
+        "accepted": 1
+      },
+      {
+        "case": "rosettafold3-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "rosettafold3-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "rosettafold3-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "opendde-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "opendde-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "opendde-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "protenix2-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "protenix2-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "protenix2-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "intellifold2-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "intellifold2-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "intellifold2-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "openbind0-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "openbind0-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "openbind0-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "mol1-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "mol1-gumbel",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "mol1-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "chai1-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "chai1-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "esmfold2-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "esmfold2-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "esmfold2_fast-percent_x",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "esmfold2_fast-hallucination",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "alphafold3-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "intellifold2-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "openbind0-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "opendde-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "protenix2-cyclic",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-dna-target",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-dna-binder",
+        "complete": true,
+        "accepted": 2
+      },
+      {
+        "case": "boltz2-rna-target",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-rna-binder",
+        "complete": true,
+        "accepted": 3
+      },
+      {
+        "case": "boltz2-ligand",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-antibody",
+        "complete": true,
+        "accepted": 0
+      },
+      {
+        "case": "boltz2-multimer",
+        "complete": true,
+        "accepted": 0
+      }
+    ],
+    "excluded": [
+      {
+        "case": "chai1-gumbel",
+        "reason": "Not integrated; not counted as passing"
+      },
+      {
+        "case": "esmfold2-gumbel",
+        "reason": "Not integrated; not counted as passing"
+      },
+      {
+        "case": "esmfold2_fast-gumbel",
+        "reason": "Not integrated; not counted as passing"
+      }
+    ],
+    "budgets": {
+      "designs": 1,
+      "cycles": 2,
+      "mpnn_samples": 2,
+      "hallucination_steps": 2
+    },
+    "acceptance_thresholds": "Public defaults unchanged"
+  },
+  "independent_af3": {
+    "all_complete": true,
+    "exports": 7,
+    "folds": "Holo and apo for each export",
+    "scope": "Independent execution completed; quality qualification remains false"
+  },
+  "clean_build": {
+    "all_complete": true,
+    "native_predictors": [
+      "cf-af3",
+      "cf-ef2",
+      "cf-mpnn"
+    ],
+    "gradient_programs": [
+      "test_sequence_design",
+      "test_af3_sequence",
+      "test_design_loss",
+      "design_server",
+      "ef2_design_server"
+    ],
+    "gpu_cases": [
+      "alphafold3-percent_x",
+      "alphafold3-gumbel",
+      "alphafold3-hallucination",
+      "boltz2-percent_x",
+      "boltz2-gumbel",
+      "boltz2-hallucination",
+      "esmfold2-percent_x",
+      "esmfold2-hallucination"
+    ],
+    "runtime": "Installed wheel with only NumPy/Gemmi; fresh native binaries and converted public MPNN weights, cached structure-model weights",
+    "retest": "ESMFold2 hallucination was first attempted before its worker had finished building; it passed after build completion"
+  },
+  "packaging": {
+    "source_archive_install": true,
+    "wheel_install": true,
+    "wheel_cli_help": true,
+    "wheel_doctor": true,
+    "wheel_gpu_prediction": true,
+    "twine_check": true
+  },
+  "mpnn_conversion": {
+    "public_checkpoints": 3,
+    "periodic_table": true,
+    "sha256_verified": true,
+    "repeat_invocation_verified": true
+  },
+  "remaining_boundaries": "See docs/release.md; unsupported native conditioning and Gumbel routes remain refused"
+}

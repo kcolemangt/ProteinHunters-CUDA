@@ -14,7 +14,7 @@ when a path sits somewhere else.
 
 Running one needs the compiled native source and model weights. `--dry-run`
 does not: it prints the exact command and stops, which is the useful mode
-without a GPU or without access to the native repository. See README.md.
+without a GPU or before building the bundled native source. See README.md.
 
 The settings here are sized to finish quickly, not to produce a binder worth
 ordering. A real campaign runs more designs and more cycles.
