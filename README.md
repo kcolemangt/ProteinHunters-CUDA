@@ -57,8 +57,11 @@ For single-sequence antibody design with known scaffold coordinates,
 [`--framework-template parent.pdb`](docs/framework-template.md) supplies only
 aligned non-CDR coordinates. Nine native folding backends are qualified;
 the two ESMFold2 variants are refused.
-The [eleven-designer comparison](docs/all-designer-framework-msa.md) tests this
-design option across every available model, with common AF3 validation of both
+The [paired template-design comparison](docs/framework-template-design.md) runs
+162 campaigns across the nine compatible models. Mean scores often increase,
+but high-score counts change little; Protenix2 shows the clearest paired gain.
+The [eleven-designer framework-MSA comparison](docs/all-designer-framework-msa.md)
+tests `--framework-msa` across every available model, with common AF3 validation of both
 conditions and paired results for each scaffold.
 
 ## Model and workflow support

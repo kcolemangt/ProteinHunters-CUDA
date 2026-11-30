@@ -1,4 +1,4 @@
-"""Paired CDR design campaigns with and without fixed-framework MSA evidence.
+"""Paired CDR design campaigns with and without framework MSA or template evidence.
 
 Targets, starting binder, mask, MPNN seeds and budgets are matched. Run winners
 are selected by the design model before separate assessment. Quality filters
@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from proteinhunters.framework_msa import aligned_records
+from proteinhunters.framework_template import FRAMEWORK_TEMPLATE_MODELS
 from proteinhunters.model_catalog import MODELS
 from tools.audit_vhh_controls import prediction_job
 from tools.validate_gpu import execute, save_report, source_digest
@@ -44,6 +45,11 @@ def summarize(folder, case, mode, cycles, samples):
         job = json.loads(path.read_text())
         protein = job["sequences"][0]["protein"]
         msa = protein.get("unpairedMsa") or ""
+        expected_templates = (
+            [case["framework_template"]["entry"]] if mode == "template" else []
+        )
+        if protein.get("templates", []) != expected_templates:
+            raise ValueError("Unexpected or changed framework template evidence")
         if mode == "framework":
             records = aligned_records(msa, protein["sequence"])
             if records[1:] != reference_rows or any(
@@ -79,6 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--model", required=True, choices=MODELS)
+    parser.add_argument("--conditioning", choices=("msa", "template"), default="msa")
     parser.add_argument("--seeds", default="7,11,53")
     parser.add_argument("--cycles", type=int, default=8)
     parser.add_argument("--samples", type=int, default=2)
@@ -93,12 +100,20 @@ def main():
     ):
         parser.error("Invalid seeds or design budget")
     fixtures = json.loads(args.fixtures.read_text())
+    if args.conditioning == "template" and (
+        args.model not in FRAMEWORK_TEMPLATE_MODELS
+        or any("framework_template" not in c for c in fixtures["controls"])
+    ):
+        parser.error(
+            "Template comparison requires a compatible model and frozen framework templates"
+        )
     root = Path(__file__).resolve().parents[1]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "scope": fixtures["scope"],
         "model": args.model,
+        "conditioning": args.conditioning,
         "cycles": args.cycles,
         "samples": args.samples,
         "precision": "exact" if args.model == "esmfold2" else "fast",
@@ -125,7 +140,10 @@ def main():
             for a, b in domain["cdrs"].values()
         )
         for seed in seeds:
-            modes = ["single", "framework"]
+            modes = [
+                "single",
+                "framework" if args.conditioning == "msa" else "template",
+            ]
             random.Random(seed).shuffle(modes)
             for mode in modes:
                 name = f"{args.model}-{case['name']}-{mode}-s{seed}"
@@ -169,6 +187,19 @@ def main():
                 ]
                 if mode == "framework":
                     command += ["--framework-msa", str(input_dir / "framework.a3m")]
+                if mode == "template":
+                    source = case["framework_template"]
+                    command += [
+                        "--framework-template",
+                        source["path"],
+                        "--framework-template-chain",
+                        source["chain"],
+                        "--framework-template-positions",
+                        ",".join(
+                            str(p + 1)
+                            for p in case["annotation"]["regions"]["framework"]
+                        ),
+                    ]
                 if args.model == "esmfold2":
                     command.append("--exact")
                 row = {

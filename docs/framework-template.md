@@ -5,6 +5,10 @@ framework structural template**, while redesigning the CDRs. This is separate
 from the [framework-MSA option](antibody-msa.md). Supplying framework coordinates
 does not require supplying homologous antibody sequences.
 
+The completed [nine-model paired design study](framework-template-design.md)
+extends the execution checks below to 162 campaigns and two common AF3 assessment
+protocols. Gains are model-dependent and high-score counts change little overall.
+
 ```sh
 proteinhunters-generate --model alphafold3 --workflow percent_x \
   --input parent-and-target.json --binder-type antibody \
