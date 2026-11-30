@@ -70,11 +70,18 @@ def main():
     parser.add_argument("--runs", type=Path, nargs="+", required=True)
     parser.add_argument("--model", choices=("alphafold3", "chai1"), required=True)
     parser.add_argument("--gpu", type=int, required=True)
+    parser.add_argument(
+        "--skip-parent-controls",
+        action="store_true",
+        help="Use previously assessed unchanged parents; assess run winners only",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     fixtures = json.loads(args.fixtures.read_text())
     campaigns = [json.loads((path / "report.json").read_text()) for path in args.runs]
     cases = selected_cases(fixtures, campaigns)
+    if args.skip_parent_controls:
+        cases = [case for case in cases if case["design"] is not None]
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     root = Path(__file__).resolve().parents[1]
@@ -87,6 +94,7 @@ def main():
         "source_sha256": digest,
         "seed": 111,
         "recycles": 3,
+        "parents_included": not args.skip_parent_controls,
         "cases": [],
         "all_complete": False,
     }

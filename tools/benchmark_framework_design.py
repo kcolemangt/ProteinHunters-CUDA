@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from proteinhunters.framework_msa import aligned_records
+from proteinhunters.model_catalog import MODELS
 from tools.audit_vhh_controls import prediction_job
 from tools.validate_gpu import execute, save_report, source_digest
 
@@ -77,9 +78,7 @@ def summarize(folder, case, mode, cycles, samples):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, required=True)
-    parser.add_argument(
-        "--model", required=True, choices=("alphafold3", "boltz2", "esmfold2_fast")
-    )
+    parser.add_argument("--model", required=True, choices=MODELS)
     parser.add_argument("--seeds", default="7,11,53")
     parser.add_argument("--cycles", type=int, default=8)
     parser.add_argument("--samples", type=int, default=2)
@@ -102,6 +101,7 @@ def main():
         "model": args.model,
         "cycles": args.cycles,
         "samples": args.samples,
+        "precision": "exact" if args.model == "esmfold2" else "fast",
         "source_sha256": source_digest(root),
         "selection": "Highest design-model ipTM before independent assessment",
         "target_msa": "Identical frozen antigen MSA in both design conditions",
@@ -169,6 +169,8 @@ def main():
                 ]
                 if mode == "framework":
                     command += ["--framework-msa", str(input_dir / "framework.a3m")]
+                if args.model == "esmfold2":
+                    command.append("--exact")
                 row = {
                     "case": name,
                     "control": case["name"],

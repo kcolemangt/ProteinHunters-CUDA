@@ -5,6 +5,10 @@ controls. The five scFv constructs already have high framework confidence withou
 MSAs.** The benefit varies by model and antibody format; these results do not
 establish a universal antibody MSA requirement.
 
+The [follow-up comparison across all eleven designers](all-designer-framework-msa.md)
+extends the paired design experiment below, with common AF3 validation of every
+run winner. This page retains the original folding controls and AF3/Boltz2 study.
+
 The design comparison uses the same targets, target MSAs, CDR masks, MPNN seeds,
 budgets and acceptance filters in both arms. Winners are then assessed under
 identical inputs. This separates better sequences from simply giving more
