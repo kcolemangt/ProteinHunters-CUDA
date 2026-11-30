@@ -20,6 +20,9 @@ Use coordinates matching your own parent sequence for other antibodies.
 The completed [nine-model paired design study](framework-template-design.md)
 extends the execution checks below to 162 campaigns and two common AF3 assessment
 protocols. Gains are model-dependent and high-score counts change little overall.
+The [AF3 validation comparison](antibody-template-choices.md) changes only the
+validator template on identical sequences: framework confidence improves across
+all nine designer groups, and both experimental parent frameworks become more accurate.
 
 ```sh
 proteinhunters-generate --model alphafold3 --workflow percent_x \

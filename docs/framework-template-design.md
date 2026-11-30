@@ -12,6 +12,11 @@ The current [antibody PercentX default](framework-template.md) uses single-seque
 input with a framework template. Benchmark controls explicitly request
 `--no-framework-template`; the measured results here remain unchanged.
 
+The [follow-up AF3 validation ablation](antibody-template-choices.md) separately
+compares pure single-sequence AF3 against template-assisted AF3 on identical
+queries, with antibody MSA off in both. It distinguishes the design-stage result
+here from the effect of templates during validation.
+
 This experiment asks whether adding framework coordinates during CDR redesign
 improves the resulting sequences. The preceding
 [framework-template implementation audit](framework-template.md) established

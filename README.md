@@ -61,6 +61,9 @@ templates. `--framework-msa` remains an explicit alternative.
 The [paired template-design comparison](docs/framework-template-design.md) runs
 162 campaigns across the nine compatible models. Mean scores often increase,
 but high-score counts change little; Protenix2 shows the clearest paired gain.
+The [separate design/validation comparison](docs/antibody-template-choices.md)
+isolates AF3's template input on identical sequences with antibody MSA off;
+templates improve framework confidence and native-control framework accuracy.
 The [eleven-designer framework-MSA comparison](docs/all-designer-framework-msa.md)
 tests `--framework-msa` across every available model, with common AF3 validation of both
 conditions and paired results for each scaffold.
