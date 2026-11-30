@@ -4,6 +4,11 @@ The existing `proteinhunters-generate` and `proteinhunters-predict` command name
 Python import namespace `proteinhunters`, option aliases, score meanings, and
 results CSV column order are retained.
 
+For motif scaffolding, portable contacts/pockets, dual/bispecific optimization and
+automatic target MSA search with a shared cache, see the
+[conditioning guide](conditioning.md). These interfaces apply to protein binders
+across all 11 models; existing model modality gates still apply.
+
 Inputs use AF3-format JSON: binder chain A first, followed by target components.
 Supported routes include protein, antibody, DNA, and RNA binders. Unsupported
 conditioning/model combinations fail validation rather than ignoring inputs.

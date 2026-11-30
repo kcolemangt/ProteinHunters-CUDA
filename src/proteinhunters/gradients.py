@@ -104,6 +104,25 @@ def design_bin_centers(model, bins=None):
     return (full[1:] + full[:-1]) / 2
 
 
+def restraint_bin_centers(model):
+    """Explicit centres matching the native loss, including its Boltz2 fallback."""
+    centers = design_bin_centers(model)
+    if centers is not None:
+        return centers
+    # design_server.cu derives these when a summed-feature model takes no
+    # --design-bin-centers argument. Keep the two open-ended bin extensions.
+    return np.asarray(
+        [
+            (
+                (1 if i == 0 else 2 + 20 * (i - 1) / 62)
+                + (27 if i == 63 else 2 + 20 * i / 62)
+            )
+            / 2
+            for i in range(64)
+        ]
+    )
+
+
 COMPOSED_FEATURE = frozenset({"chai1"})
 
 # Models whose relative positional encoding wraps for a chain marked cyclic, the
@@ -166,6 +185,7 @@ class GradientSession:
         model="boltz2",
         bin_centers=None,
         linear_weights=None,
+        distance_restraints=None,
         diagnose_no_templates=False,
         diagnose_no_template_stack=False,
         tf32=False,
@@ -196,6 +216,19 @@ class GradientSession:
         self.linear_weights = (
             None if linear_weights is None else Path(linear_weights).resolve()
         )
+        self.distance_restraints = (
+            None if distance_restraints is None else Path(distance_restraints).resolve()
+        )
+        if self.distance_restraints is not None:
+            if (
+                not self.distance_restraints.is_file()
+                or self.distance_restraints.stat().st_size == 0
+            ):
+                raise ValueError("Missing or empty native distance restraints")
+            if self.linear_weights is not None:
+                raise ValueError(
+                    "Distance restraints cannot be combined with the diagnostic linear objective"
+                )
         if self.linear_weights is not None and not self.linear_weights.is_file():
             raise ValueError(
                 "Missing design linear weights: " + str(self.linear_weights)
@@ -351,6 +384,9 @@ class GradientSession:
                         )
         self.provenance = {
             "model": model,
+            "distance_restraints_sha256": None
+            if self.distance_restraints is None
+            else sha256(self.distance_restraints),
             "design_bin_centers": None
             if self.bin_centers is None
             else self.bin_centers.tolist(),
@@ -441,6 +477,8 @@ class GradientSession:
             command.append("--design-bin-centers=" + str(centers_path))
         if self.linear_weights is not None:
             command.append("--design-linear-weights=" + str(self.linear_weights))
+        if self.distance_restraints is not None:
+            command.append("--design-restraints=" + str(self.distance_restraints))
         if self.diagnose_no_templates:
             command.append("--diagnose-no-templates")
         if self.diagnose_no_template_stack:
@@ -470,8 +508,10 @@ class GradientSession:
             magic, version = struct.unpack("<2I", self._transfer(size=8))
             if (
                 magic != 0x50484355
-                or version not in (3, 4)
-                or (version == 4 and self.model not in EF2_FEATURE)
+                or version not in (3, 4, 5, 6)
+                or (version in (4, 6) and self.model not in EF2_FEATURE)
+                or (version == 5 and self.model in EF2_FEATURE)
+                or (self.distance_restraints is not None and version not in (5, 6))
             ):
                 raise ValueError(
                     "Gradient worker protocol version mismatch; rebuild backend"
@@ -495,7 +535,7 @@ class GradientSession:
 
     @property
     def supports_feature_refresh(self):
-        return self.protocol_version == 4 and not self.closed
+        return self.protocol_version in (4, 6) and not self.closed
 
     def refresh_features(self, features):
         """Replace a compatible feature batch while retaining model weights.

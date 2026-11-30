@@ -53,7 +53,8 @@ Path(str(stem)+'_summary_confidences.json').write_text(json.dumps({'ptm':.7,'ipt
                             "unpairedMsa": ">query\nAAA\n",
                             "templates": [],
                         }
-                    }
+                    },
+                    {"protein": {"id": "B", "sequence": "DDD", "templates": []}},
                 ],
                 "modelSeeds": [7],
             }
@@ -101,6 +102,64 @@ def test_existing_results_never_overwritten(tmp_path):
         predict(worker, job, output)
     assert worker.process is None
     assert (output / "sentinel").read_text() == "preserved"
+
+
+def test_native_chain_count_cannot_drop_a_requested_target(tmp_path):
+    worker, job = session(tmp_path)
+    document = json.loads(job.read_text())
+    document["sequences"].append({"protein": {"id": "C", "sequence": "EEE"}})
+    job.write_text(json.dumps(document))
+    with worker, pytest.raises(ValueError, match="chain count"):
+        predict(worker, job, tmp_path / "missing-target")
+    assert worker.closed
+
+
+def test_independent_target_label_is_restored_in_structure_and_confidences(tmp_path):
+    import gemmi
+
+    from proteinhunters.native import restore_chain_ids
+
+    structure = gemmi.Structure()
+    structure.add_model(gemmi.Model("1"))
+    for label in ("A", "B"):
+        chain = gemmi.Chain(label)
+        residue = gemmi.Residue()
+        residue.name = "ALA"
+        residue.seqid = gemmi.SeqId(1, " ")
+        atom = gemmi.Atom()
+        atom.name = "CA"
+        atom.pos = gemmi.Position(1, 2, 3)
+        residue.add_atom(atom)
+        chain.add_residue(residue)
+        structure[0].add_chain(chain)
+    path = tmp_path / "native.cif"
+    structure.make_mmcif_document().write_file(str(path))
+    full = {
+        "token_chain_ids": ["A", "B"],
+        "atom_chain_ids": ["A", "B"],
+        "pae": [[0, 2], [3, 0]],
+    }
+    summary = {"chain_ids": ["A", "B"]}
+    job = {"sequences": [{"protein": {"id": "A"}}, {"protein": {"id": "C"}}]}
+    restored, mapping = restore_chain_ids(job, path, full, summary)
+    assert mapping == {"A": "A", "B": "C"}
+    assert (
+        full["token_chain_ids"]
+        == full["atom_chain_ids"]
+        == summary["chain_ids"]
+        == ["A", "C"]
+    )
+    assert full["pae"] == [[0, 2], [3, 0]]
+    assert [chain.name for chain in gemmi.read_structure(str(restored))[0]] == [
+        "A",
+        "C",
+    ]
+    assert (
+        gemmi.read_structure(str(restored))[0]["C"][0][0].pos.dist(
+            gemmi.Position(1, 2, 3)
+        )
+        == 0
+    )
 
 
 def test_core_import_does_not_load_model_frameworks():

@@ -1,0 +1,300 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-29",
+  "scope": "Native execution, portable structural gates and restraint derivatives; not experimental binding or scientific equivalence",
+  "python_source_sha256": "e24ec3b5cfbb8ac4916e297656afa3c25efb501cd557b2dcf752362ad29e6501",
+  "native": {
+    "repository": "https://github.com/yehlincho/proteinhunters-native.git",
+    "commit": "5265fe4b037b709a2180711efe8f215544f1c22d",
+    "tree": "66b41483bcd1822f4542158e1a6b8810e47f95ca",
+    "source_directory": "native/colabfold-cuda",
+    "upstream": {
+      "repository": "https://github.com/sokrypton/colabfold-cuda",
+      "commit": "8a1c3ea3835c0a584fc2b89ac59e8bbca5a0bd51"
+    },
+    "bundled_source": {
+      "archive": "vendor/colabfold-cuda.tar.gz",
+      "sha256": "b8505686476ccc27cf3b1e67e33f0d1bd82c00b4da6b3612562fa2cb7a16d003",
+      "commit_object": "vendor/colabfold-cuda.commit"
+    }
+  },
+  "environment": {
+    "python": "3.12.14",
+    "gpu": "NVIDIA A100 80 GB, physical GPUs 1 and 4",
+    "cuda_toolkit": "12.8"
+  },
+  "tests": {
+    "full_suite": {
+      "passed": 642,
+      "skipped": 5,
+      "skip_scope": "Opt-in perturbation harness modes"
+    },
+    "python39_numpy126_gemmi070": {
+      "passed": 611,
+      "skipped": 36,
+      "skip_scope": "31 optional antibody/cross-reference checks plus 5 harness modes"
+    },
+    "fresh_uv_wheel_core": {
+      "passed": 611,
+      "skipped": 36
+    }
+  },
+  "initial_feature_matrix": {
+    "cases": 33,
+    "passed": 32,
+    "failures_retained": [
+      {
+        "case": "intellifold2-bispecific",
+        "reason": "Three resident gradient contexts exhausted GPU memory with deep target MSAs"
+      }
+    ],
+    "scope": "Motif/contact/pockets on PercentX and dual/bispecific hallucination; same public quality gates, two cycles and two MPNN samples"
+  },
+  "final_serial_bispecific_matrix": {
+    "all_complete": true,
+    "source_unchanged": true,
+    "models": 11,
+    "scope": "Final serial context implementation on every native model with full target alignments, motif fixed identities, contact/pocket gates, joint plus independent antigen contexts, two gradient steps, two MPNN cycles and two samples",
+    "cases": [
+      {
+        "case": "intellifold2-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 213.0978880841285
+      },
+      {
+        "case": "boltz2-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 96.59681648761034
+      },
+      {
+        "case": "alphafold3-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 67.32723619416356
+      },
+      {
+        "case": "rosettafold3-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 79.8977055195719
+      },
+      {
+        "case": "opendde-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 163.1726078595966
+      },
+      {
+        "case": "protenix2-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 113.38065589591861
+      },
+      {
+        "case": "openbind0-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 67.21182845905423
+      },
+      {
+        "case": "mol1-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 176.3823685720563
+      },
+      {
+        "case": "chai1-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 116.47529113665223
+      },
+      {
+        "case": "esmfold2-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 77.93559674918652
+      },
+      {
+        "case": "esmfold2_fast-bispecific",
+        "complete": true,
+        "accepted": 0,
+        "candidates_checked": 4,
+        "target_contexts": 3,
+        "seconds": 65.70762976817787
+      }
+    ]
+  },
+  "restraint_only_sequence_gradients": {
+    "all_passed": true,
+    "precision": "FP32",
+    "semantics": "Three directional finite differences per model; AF3-family legacy MSA with position gradients, EF2 detached/frozen feature inputs",
+    "models": [
+      {
+        "model": "boltz2",
+        "passed": true,
+        "relative_error": 0.0006240154111897341,
+        "absolute_error": 0.00022165267167087725,
+        "mutable_gradient_norm": 5.531517028808594,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "alphafold3",
+        "passed": true,
+        "relative_error": 0.00043892329684208257,
+        "absolute_error": 0.0004812871072748264,
+        "mutable_gradient_norm": 5.42869234085083,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "rosettafold3",
+        "passed": true,
+        "relative_error": 9.844871531744489e-05,
+        "absolute_error": 0.00028647307305453067,
+        "mutable_gradient_norm": 13.283164024353027,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "opendde",
+        "passed": true,
+        "relative_error": 0.0002519048412018304,
+        "absolute_error": 0.00022687379914271635,
+        "mutable_gradient_norm": 4.769222736358643,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "protenix2",
+        "passed": true,
+        "relative_error": 0.0007100806121003564,
+        "absolute_error": 0.0003772672268169555,
+        "mutable_gradient_norm": 4.811018466949463,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "intellifold2",
+        "passed": true,
+        "relative_error": 0.0009782543034714158,
+        "absolute_error": 0.0008999050552632833,
+        "mutable_gradient_norm": 22.827253341674805,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "openbind0",
+        "passed": true,
+        "relative_error": 0.0002905514486935076,
+        "absolute_error": 0.0006135340472692015,
+        "mutable_gradient_norm": 13.283506393432617,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "mol1",
+        "passed": true,
+        "relative_error": 0.00041066751328573697,
+        "absolute_error": 0.0006164552962147722,
+        "mutable_gradient_norm": 8.932672500610352,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "chai1",
+        "passed": true,
+        "relative_error": 0.0015082641354505688,
+        "absolute_error": 0.0001455919320642432,
+        "mutable_gradient_norm": 0.9943673610687256,
+        "groups": 13,
+        "protocol": 5
+      },
+      {
+        "model": "esmfold2",
+        "passed": true,
+        "relative_error": 7.207192153254563e-05,
+        "absolute_error": 0.000288195932799376,
+        "mutable_gradient_norm": 20.87546157836914,
+        "groups": 13,
+        "protocol": 6
+      },
+      {
+        "model": "esmfold2_fast",
+        "passed": true,
+        "relative_error": 0.002022148660036645,
+        "absolute_error": 0.000808154045351567,
+        "mutable_gradient_norm": 1.4575930833816528,
+        "groups": 13,
+        "protocol": 6
+      }
+    ]
+  },
+  "native_logit_gradient": {
+    "maximum_finite_difference_error": 2.7957315e-05,
+    "passed": true
+  },
+  "msa": {
+    "real_provider": "https://api.colabfold.com",
+    "database_identity": "colabfold-current",
+    "target_rows": {
+      "PDL1": 5110,
+      "IL17RA": 960
+    },
+    "shared_cache_reused_across_models": true,
+    "checks": [
+      "Query identity and alignment lengths",
+      "Payload SHA-256",
+      "Per-key concurrent search locking",
+      "Invalid-entry replacement",
+      "Offline cache reuse",
+      "Failed refresh preserves valid entry"
+    ],
+    "model_row_limits": "Native feature preparation trims alignments according to the selected model/recipe; full provider results remain cached and frozen into inputs"
+  },
+  "additional_checks": {
+    "fresh_uv_af3_dual": true,
+    "fresh_uv_af3_gumbel_combined": true,
+    "independent_af3_all_contexts": true,
+    "independent_ef2fast_all_contexts": true,
+    "independent_fixture_status": "Rejected qualification candidate, explicitly selected_by_public_threshold=false; never reported as accepted",
+    "offline_sdist_native_restore": true,
+    "shipped_motif_example_in_sdist": true
+  },
+  "fixes_verified": [
+    "Chai output chain IDs restored to requested input IDs, with missing-chain rejection",
+    "EF2 fast prediction MSA encoder runs in FP32 to prevent rich-MSA memory faults; trunk precision remains requested",
+    "Multi-target gradient contexts are evaluated serially to bound worker memory without reducing MSA depth",
+    "Joint bispecific ipTM uses the weakest antigen interface and coordinate gates require contact to every antigen group"
+  ],
+  "native_binary_sha256": {
+    "design_server": "ac10cdbf7cb650d974c53b8085f52fde1f485e21cb3e93f9168d9bdf466c22f4",
+    "ef2_design_server": "ee3bac947ed9fc2baa0394936976a6167a4a7da4468d9bd0787aebdebb6c45d0",
+    "cf-ef2": "175362254a4b04df7b295b01631d91b1e4966c20d4aad1a76f6c94561e12048a",
+    "test_distance_restraints": "0eec7990643d3ab3146554af407baa38875f3fd5fe3aee6c22a3d8ab4e106534"
+  },
+  "artifacts_on_validation_host": "/ssd/yehlin/universe_validation/20261129-objectives",
+  "quality_limit": "Short execution budgets do not establish useful scaffold quality or binding. No rejected candidate is promoted to acceptance. Larger campaigns, independent assessment and experimental validation remain necessary."
+}

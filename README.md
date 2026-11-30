@@ -29,7 +29,11 @@ workers share startup costs across designs in the same command.
 | New protein binder | `--binder-length` and a target |
 | Refine an existing binder | `--binder-seq` and a target |
 | Antibody CDR redesign, including VHH and scFv | Framework sequence, `--binder-type antibody`, and explicit CDR intervals or ANARCI/HMMER |
-| Multimer protein target | Repeat `--target-seq` or separate chains with `:`; this does not establish bispecific binding |
+| Multimer protein target | Repeat `--target-seq` or separate chains with `:` |
+| Dual-target / bispecific optimization | `--target-objective dual` or `bispecific`; independent contexts and conservative per-antigen gates |
+| Motif scaffolding | `--motif-structure`, selected residues and binder positions; fixed identities, distance losses and RMSD gates |
+| Contact / pocket conditioning | Repeat `--contact` / `--pocket`; native hallucination losses and refold coordinate gates |
+| Automatic target MSAs | `--msa-mode auto --msa-cache /shared/cache`; validated cache shared across models |
 | Small-molecule target | `--ligand-ccd` or `--ligand-smiles` |
 | DNA / RNA target | `--nucleic-seq` and `--nucleic-type`; ESMFold2 reads protein targets only |
 | DNA / RNA binder | `--binder-type dna` or `rna`, PercentX and native NAMPNN weights or a Python NAMPNN entrypoint |
@@ -59,8 +63,11 @@ refuses unsupported combinations; `proteinhunters-doctor --list-models` prints
 the model gates. Both ESMFold2 variants use `cf-ef2`; the other models use
 `cf-af3`. Hallucination also needs the matching gradient worker.
 
-Modified residues, binder template/MSA updates during design, pocket constraints
-in gradients, and several explicit-bond routes remain unsupported. See the
+The [conditioning guide](docs/conditioning.md) explains motif scaffolding,
+contact/pocket losses, dual/bispecific objectives and automatic shared MSA search.
+These interfaces cover all 11 models for protein binders. Modified residues,
+binder template/MSA updates during design and several explicit-bond routes remain
+unsupported. See the
 [complete release scope](docs/release.md). `openbind0` is its own model ID and
 checkpoint; it does not select the original OpenFold3 implementation.
 

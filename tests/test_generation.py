@@ -323,6 +323,28 @@ def test_distinct_budget_or_soft_input_is_never_reused(tmp_path, monkeypatch):
     assert worker.calls == ["AAC"] * 4
 
 
+def test_fold_cache_keeps_different_target_contexts_and_templates_separate(
+    tmp_path, monkeypatch
+):
+    cache = {}
+    worker = RecordingWorker()
+    monkeypatch.setattr(
+        generate,
+        "publish_fold",
+        lambda result, output, name, retention="standard": (
+            result["structure"],
+            {"iptm": result["provenance"]["score"]},
+        ),
+    )
+    a, b = template(), template()
+    b["sequences"][1]["protein"]["sequence"] = "DDD"
+    generate.score_fold(worker, a, "AAC", tmp_path / "first", recycles=3, cache=cache)
+    generate.score_fold(worker, b, "AAC", tmp_path / "second", recycles=3, cache=cache)
+    b["sequences"][0]["protein"]["templates"] = [{"mmcif": "different template"}]
+    generate.score_fold(worker, b, "AAC", tmp_path / "third", recycles=3, cache=cache)
+    assert worker.calls == ["AAC"] * 3
+
+
 def test_without_a_cache_every_fold_runs(tmp_path, monkeypatch):
     worker, _ = fold_once(tmp_path, monkeypatch, ["AAC", "AAC"], None)
     assert worker.calls == ["AAC", "AAC"]

@@ -40,6 +40,9 @@ def test_the_runner_covers_every_modality_and_workflow():
         "hallucination",
         "gumbel",
         "predict",
+        "motif_scaffold",
+        "dual_target",
+        "bispecific",
     }
 
 
@@ -74,3 +77,14 @@ def test_no_example_names_a_path_the_checkout_resolves():
     for name, command in EXAMPLES.items():
         for flag in resolved:
             assert flag not in command, f"{name} names {flag}"
+
+
+def test_shipped_motif_reference_has_the_selected_atoms_and_fits_binder():
+    from proteinhunters.constraints import Motif, Requirements
+    from proteinhunters.job_spec import build
+
+    motif = Motif.read(
+        ROOT / "examples/design/motif-reference.cif", "A", "5-7,18-20", None
+    )
+    Requirements(motif).validate(build(binder_length=32, targets=["ACDE"]))
+    assert len(motif.fixed) == 6

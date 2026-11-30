@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from proteinhunters.constraints import Requirements, write_distance_groups
 from proteinhunters.design_features import FeatureArchive
 from proteinhunters.featurization import prepare_protein_design
 from proteinhunters.gradients import (
@@ -18,8 +19,10 @@ from proteinhunters.gradients import (
     SUMMED_FEATURE,
     GradientSession,
     design_bin_centers,
+    restraint_bin_centers,
 )
 from proteinhunters.initialization import AA20, design_distribution
+from proteinhunters.objectives import TargetPlan, reduce_losses
 from proteinhunters.optimization import optimize
 from proteinhunters.schedules import ppi_stage_iters
 from proteinhunters.sequence_constraints import fixed_token_arrays, restore_fixed
@@ -45,6 +48,35 @@ def default_recipe(model):
     return recipe
 
 
+class _SerialGradientSession:
+    """Lease one native context per evaluation, bounding GPU activation memory.
+
+    Contexts are evaluated at the same sequence before reducing their losses.
+    Reopening costs startup time but avoids retaining several full gradient
+    models, particularly with deep MSAs. Every evaluation keeps its native log.
+    """
+
+    supports_feature_refresh = True
+
+    def __init__(self, factory, features, output):
+        self.factory, self.features, self.output = factory, features, Path(output)
+        self.evaluations = 0
+
+    def evaluate(self, pseudo, **kwargs):
+        directory = self.output / f"evaluation-{self.evaluations:06d}"
+        self.evaluations += 1
+        with self.factory(self.features, directory) as worker:
+            return worker.evaluate(pseudo, **kwargs)
+
+    def refresh_features(self, features):
+        self.features = features
+        return True
+
+    def close(self):
+        # evaluate() owns and closes every process, including on exceptions.
+        pass
+
+
 def hallucinate(
     job,
     output,
@@ -66,6 +98,8 @@ def hallucinate(
     refresh_features_every=None,
     loss_weights=None,
     w_apo=0.0,
+    requirements=None,
+    target_plan=None,
 ):
     "Return a sequence for the common fold→MPNN→refold workflow."
     if (
@@ -83,6 +117,20 @@ def hallucinate(
         raise ValueError("refresh_features_every must be a nonnegative integer")
     if not np.isfinite(w_apo) or w_apo < 0:
         raise ValueError("w_apo must be a finite nonnegative weight")
+    requirements = requirements or Requirements()
+    target_plan = target_plan or TargetPlan()
+    original = json.loads(
+        Path(job).read_bytes() if isinstance(job, (str, Path)) else bytes(job)
+    )
+    requirements.validate(original)
+    contexts = target_plan.contexts(original)
+    primary_name, primary_job = contexts[0]
+    job = json.dumps(primary_job, allow_nan=False).encode()
+    fixed_positions = dict(fixed_positions or {})
+    for position, identity in requirements.fixed.items():
+        if position in fixed_positions and fixed_positions[position] != identity:
+            raise ValueError("Motif conflicts with a fixed residue identity")
+        fixed_positions[position] = identity
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
 
@@ -138,6 +186,11 @@ def hallucinate(
         "feature_refresh_policy": "native re-featurization; resident update when supported",
         "loss_comparison_conditioning": "last prepared feature batch",
         "fixed_positions": dict(fixed_positions or {}),
+        "target_objective": target_plan.mode,
+        "target_contexts": [name for name, _ in contexts],
+        "context_worker_policy": "serial" if len(contexts) > 1 else "resident",
+        "distance_restraints": {},
+        "context_evaluations": [],
     }
     started = time.perf_counter()
     try:
@@ -172,14 +225,43 @@ def hallucinate(
         else:
             with ExitStack() as sessions:
 
-                def start_worker(current_features, directory):
-                    return sessions.enter_context(
-                        GradientSession(
+                def start_worker(current_features, directory, context_job=primary_job):
+                    current_archive = FeatureArchive(current_features)
+                    current_tokens = current_archive.metadata(token_key)
+                    groups = (
+                        requirements.distance_groups(
+                            context_job,
+                            current_archive,
+                            ef2=model in EF2_FEATURE,
+                            bin_centers=restraint_bin_centers(model),
+                        )
+                        if requirements.active
+                        else []
+                    )
+                    groups.extend(
+                        target_plan.distance_groups(
+                            context_job, current_archive, ef2=model in EF2_FEATURE
+                        )
+                    )
+                    restraint_path = (
+                        write_distance_groups(
+                            Path(current_features).parent / "distance-restraints.txt",
+                            groups,
+                        )
+                        if groups
+                        else None
+                    )
+                    record["distance_restraints"][
+                        str(directory.relative_to(output))
+                    ] = len(groups)
+
+                    def open_worker(worker_features, worker_directory):
+                        return GradientSession(
                             gradient_binary,
                             bundle,
-                            current_features,
-                            directory,
-                            tokens=n,
+                            worker_features,
+                            worker_directory,
+                            tokens=current_tokens,
                             environment=environment,
                             model=model,
                             bin_centers=design_bin_centers(model),
@@ -189,10 +271,57 @@ def hallucinate(
                             msa_mode=recipe["msa_mode"],
                             profile_mode=recipe["profile_mode"],
                             esm_bundle=esm_bundle,
+                            **(
+                                {"distance_restraints": restraint_path}
+                                if restraint_path
+                                else {}
+                            ),
                         )
+
+                    if len(contexts) > 1:
+                        return _SerialGradientSession(
+                            open_worker, current_features, directory
+                        )
+                    return sessions.enter_context(
+                        open_worker(current_features, directory)
                     )
 
                 worker = start_worker(features, output / "gradient")
+                additional = []
+                for name, context_job in contexts[1:]:
+                    directory = output / name
+                    context_features, context_preparation = prepare_protein_design(
+                        json.dumps(context_job, allow_nan=False).encode(),
+                        directory / "preparation",
+                        binary=featurizer,
+                        seed=seed,
+                        msa_rows=recipe["msa_rows"],
+                        zero_deletions=True,
+                        retention=retention,
+                        environment=environment,
+                        model=model,
+                        **preparation_options,
+                    )
+                    context_archive = FeatureArchive(context_features)
+                    context_tokens = context_archive.metadata(token_key)
+                    context_mask = context_archive.tensor(
+                        mask_key, "i", context_tokens
+                    ).astype(bool)
+                    if int(context_mask.sum()) != int(mask.sum()):
+                        raise ValueError(
+                            "Target context changed the designed binder length"
+                        )
+                    additional.append(
+                        {
+                            "name": name,
+                            "job": context_job,
+                            "mask": context_mask,
+                            "worker": start_worker(
+                                context_features, directory / "gradient", context_job
+                            ),
+                            "preparation": context_preparation,
+                        }
+                    )
                 hard_boundary = (
                     sum(ppi_stage_iters(steps)[:2])
                     if recipe["schedule"] == "boltzdesign_ppi"
@@ -306,7 +435,11 @@ def hallucinate(
                         raise ValueError(
                             "Feature refresh changed token layout or design mask"
                         )
-                    worker_policy = "resident"
+                    worker_policy = (
+                        "serial"
+                        if isinstance(worker, _SerialGradientSession)
+                        else "resident"
+                    )
                     if not resident or not worker.refresh_features(updated):
                         if resident:
                             worker.close()
@@ -315,6 +448,47 @@ def hallucinate(
                     if w_apo:
                         apo_worker.close()
                         apo_worker, _ = start_apo(hard_sequence, directory / "apo")
+                    for context in additional:
+                        context_job = copy.deepcopy(context["job"])
+                        context_job["sequences"][0]["protein"]["sequence"] = (
+                            hard_sequence
+                        )
+                        context_directory = (
+                            output / context["name"] / "refresh" / f"step-{step:04d}"
+                        )
+                        updated_context, _ = prepare_protein_design(
+                            json.dumps(context_job, allow_nan=False).encode(),
+                            context_directory / "preparation",
+                            binary=featurizer,
+                            seed=seed,
+                            msa_rows=recipe["msa_rows"],
+                            zero_deletions=True,
+                            retention=retention,
+                            environment=environment,
+                            model=model,
+                            **preparation_options,
+                        )
+                        updated_archive = FeatureArchive(updated_context)
+                        context_tokens = updated_archive.metadata(token_key)
+                        if not np.array_equal(
+                            updated_archive.tensor(
+                                mask_key, "i", context_tokens
+                            ).astype(bool),
+                            context["mask"],
+                        ):
+                            raise ValueError(
+                                "Feature refresh changed a target context's binder mask"
+                            )
+                        local_worker = context["worker"]
+                        if not getattr(
+                            local_worker, "supports_feature_refresh", False
+                        ) or not local_worker.refresh_features(updated_context):
+                            local_worker.close()
+                            context["worker"] = start_worker(
+                                updated_context,
+                                context_directory / "gradient",
+                                context_job,
+                            )
                     prepared_sequence = hard_sequence
 
                     if retention == "standard" and previous_refresh[0] is not None:
@@ -337,6 +511,25 @@ def hallucinate(
                 def evaluate(pseudo, **kwargs):
                     weights = {**(loss_weights or {}), **kwargs}
                     loss, derivative = worker.evaluate(pseudo, **weights)
+                    if additional:
+                        evaluations = [(loss, derivative)]
+                        context_losses = {primary_name: float(loss)}
+                        for context in additional:
+                            context_pseudo = np.zeros(
+                                (len(context["mask"]), 20), dtype=pseudo.dtype
+                            )
+                            context_pseudo[context["mask"]] = pseudo[mask]
+                            local_loss, local_derivative = context["worker"].evaluate(
+                                context_pseudo, **weights
+                            )
+                            lifted = None
+                            if local_derivative is not None:
+                                lifted = np.zeros_like(pseudo)
+                                lifted[mask] = local_derivative[context["mask"]]
+                            evaluations.append((local_loss, lifted))
+                            context_losses[context["name"]] = float(local_loss)
+                        loss, derivative = reduce_losses(evaluations)
+                        record["context_evaluations"].append(context_losses)
                     if not w_apo:
                         return loss, derivative
 

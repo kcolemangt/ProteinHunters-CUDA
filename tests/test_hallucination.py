@@ -344,3 +344,62 @@ def test_w_apo_is_recorded_and_validated():
 
     signature = inspect.signature(hallucination.hallucinate)
     assert signature.parameters["w_apo"].default == 0.0, "the apo term must be opt-in"
+
+
+def test_serial_target_contexts_bound_resident_workers_and_refresh_features(tmp_path):
+    active = []
+    observed = []
+
+    class Worker:
+        def __init__(self, features, directory):
+            self.features = features
+
+        def __enter__(self):
+            active.append(self)
+            assert len(active) == 1
+            return self
+
+        def evaluate(self, pseudo, **kwargs):
+            observed.append((self.features, kwargs["gradient"]))
+            return 2.0, pseudo * 3
+
+        def __exit__(self, *args):
+            active.remove(self)
+
+    first = h._SerialGradientSession(Worker, "first", tmp_path / "first")
+    second = h._SerialGradientSession(Worker, "second", tmp_path / "second")
+    x = np.ones((2, 20))
+    for session in (first, second, first):
+        loss, gradient = session.evaluate(x, gradient=True)
+        assert loss == 2.0 and not active
+        np.testing.assert_array_equal(gradient, 3 * x)
+    first.refresh_features("updated")
+    first.evaluate(x, gradient=False)
+    assert observed == [
+        ("first", True),
+        ("second", True),
+        ("first", True),
+        ("updated", False),
+    ]
+
+
+def test_serial_target_worker_is_closed_after_evaluation_failure(tmp_path):
+    closed = []
+
+    class Worker:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def evaluate(self, *args, **kwargs):
+            raise RuntimeError("native evaluation failed")
+
+        def __exit__(self, *args):
+            closed.append(True)
+
+    session = h._SerialGradientSession(Worker, "features", tmp_path)
+    with pytest.raises(RuntimeError, match="native evaluation failed"):
+        session.evaluate(np.ones((2, 20)))
+    assert closed == [True]

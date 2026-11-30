@@ -14,6 +14,17 @@ environment with newly converted public MPNN checkpoints. AF3 independently
 refolded seven accepted exports, including nucleic binders. These are execution
 checks at a small budget, not a comparison of binder quality.
 
+The [conditioning validation record](validation-conditioning-20261129.json)
+covers motif scaffolding, contacts/pockets, dual/bispecific objectives and shared
+target MSA search. Restraint-only sequence gradients were checked numerically on
+all 11 models. The combined GPU checks preserve rejected candidates and the
+initial IntelliFold2 memory failure; the final implementation evaluates gradient
+contexts sequentially. Its all-model bispecific rerun retains the full target
+alignments. The current suite passes 642 tests with five opt-in harness skips;
+the core-only wheel and Python 3.9 floor each pass 611 tests with 36 explicit
+optional-dependency/harness skips. These checks do not establish useful binding
+or scaffolding quality.
+
 ## Installation and source identity
 
 The source distribution includes the native source, its original license, an
@@ -47,12 +58,18 @@ installed wheel. Run `proteinhunters-doctor` before starting a campaign.
 | Explicit polymer bonds in prediction | Boltz2, Protenix2, OpenDDE |
 | Explicit bonded hallucination | Boltz2, Mol1, OpenDDE, Protenix2 |
 | Antibody CDR selection | Explicit intervals or optional ANARCI/HMMER; five CDR definitions |
+| Motif, contact and pocket requirements | All 11 models for protein binders; native gradient conditioning in hallucination, coordinate gates in all generation workflows |
+| Dual / bispecific objectives | Independent antigen contexts; bispecific also checks the joint complex and every joint interface |
+| Automatic target MSA search | Opt-in native search with validated, locked shared cache; target unpaired alignments only |
 | DNA/RNA binders | Native NAMPNN or a separately configured Python NAMPNN backend |
 
 `proteinhunters-doctor --list-models` reads workflow gates from the implementation.
 Changing relative positional encoding and declaring a chemical bond are separate
 mechanisms and have separate qualification gates. Neither demonstrates binding.
 An OpenBind0 checkpoint is not an alias for the original OpenFold3 implementation.
+
+See the [conditioning guide](conditioning.md) for exact semantics, command examples,
+MSA privacy/cache behavior and computational limits.
 
 ## Remaining capability boundaries
 
@@ -62,7 +79,6 @@ These requests are refused with an explanation:
 - Modified residues in generation.
 - Updating binder templates, paired MSAs or multi-row binder alignments during
   sequence design. Target templates have their own supported route.
-- Pocket/contact constraints in the hallucination gradient worker.
 - Explicit bonded inputs in cycling workflows, or cyclic encoding on an
   unqualified scoring model, including a model selected through cycle rotation.
 - Non-protein ESMFold2 targets and unconditional generation.

@@ -11,7 +11,7 @@ ARCH_FLAGS=""
 for ARCH in ${CUDA_ARCHS:-80}; do
     ARCH_FLAGS="$ARCH_FLAGS -gencode=arch=compute_$ARCH,code=sm_$ARCH"
 done
-for PROGRAM in test_sequence_design test_af3_sequence test_design_loss design_server ef2_design_server; do
+for PROGRAM in test_sequence_design test_af3_sequence test_design_loss test_distance_restraints design_server ef2_design_server; do
     cd "$SOURCE"
     # shellcheck disable=SC2086 # ARCH_FLAGS is a deliberately word-split flag list.
     "$CUDA_HOME/bin/nvcc" -ccbin "$PH_CXX" -std=c++17 $ARCH_FLAGS -O1 \

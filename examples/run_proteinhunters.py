@@ -53,6 +53,26 @@ RNA = "AUGCAUGCAUGCAUGCAUGC"
 SHORT = "--designs 1 --cycles 4 --mpnn-samples 2"
 
 EXAMPLES = {
+    # The reference is a predicted illustrative scaffold, not a validated binder.
+    "motif_scaffold": f"""
+        proteinhunters-generate --model boltz2 --workflow hallucination {SHORT}
+          --target-seq {PDL1} --binder-length 32
+          --motif-structure {ROOT}/examples/design/motif-reference.cif
+          --motif-residues 5-7,18-20 --contact A:14,B:40@8 --pocket B:40,95@8
+          --output {OUT}/motif_scaffold
+    """,
+    "dual_target": f"""
+        proteinhunters-generate --model alphafold3 --workflow hallucination {SHORT}
+          --target-seq {PDL1} --target-seq {IL17RA} --binder-length 32
+          --target-objective dual --msa-mode auto
+          --output {OUT}/dual_target
+    """,
+    "bispecific": f"""
+        proteinhunters-generate --model chai1 --workflow hallucination {SHORT}
+          --target-seq {PDL1} --target-seq {IL17RA} --binder-length 32
+          --target-objective bispecific --pocket B:40@8 --pocket C:10@8
+          --msa-mode auto --output {OUT}/bispecific
+    """,
     # 1. De-novo protein binder against a protein target.
     "protein_binder": f"""
         proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}

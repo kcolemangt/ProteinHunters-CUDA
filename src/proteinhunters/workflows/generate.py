@@ -13,10 +13,12 @@ import shutil
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 from proteinhunters.antibody import SCHEMES as ANTIBODY_SCHEMES
 from proteinhunters.antibody import detect_cdr_positions
+from proteinhunters.constraints import Contact, Motif, Pocket, Requirements
 from proteinhunters.gradients import GRADIENT_MODELS
 from proteinhunters.hallucination import default_recipe, hallucinate
 from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
@@ -39,6 +41,7 @@ from proteinhunters.mpnn import MpnnSession
 from proteinhunters.mpnn_native import MpnnNativeSession
 from proteinhunters.native import NativeSession
 from proteinhunters.nucleic_redesign import redesign_nucleic, reverse_complement
+from proteinhunters.objectives import TargetPlan, score_contexts
 from proteinhunters.redesign import CHECKPOINTS, interface_residues, redesign
 from proteinhunters.workers import started_workers
 from proteinhunters.workflows.predict import publish_fold
@@ -142,7 +145,7 @@ def binder_entity(job):
     return entry[kind], kind
 
 
-def export_designs(output, template, accepted, target_hash, model):
+def export_designs(output, template, accepted, target_hash, model, *, design_spec=None):
     """One directory per accepted design, in the shape workflows.predict reads.
 
     predict.check_design wants prediction_input.json, generated.fasta and a
@@ -169,9 +172,12 @@ def export_designs(output, template, accepted, target_hash, model):
                     template["sequences"][0].get("protein", {}).get("cyclic")
                 ),
                 "selected_by_public_threshold": True,
+                **({"design_spec": design_spec} if design_spec else {}),
             },
         )
         exported.append(str(design))
+        if row.get("context_scores"):
+            write(design / "context_results.json", row["context_scores"])
     return exported
 
 
@@ -229,14 +235,17 @@ def score_fold(
     Prediction is deterministic in (sequence, template, seed, budget). Soft inputs
     carry per-call state and are never cached.
     """
+    job = binder_job(template, sequence)
     key = None
     if cache is not None and soft_input is None:
-        key = (getattr(worker, "model", None), sequence, seed, recycles)
+        input_hash = hashlib.sha256(
+            json.dumps(clean(job), sort_keys=True, allow_nan=False).encode()
+        ).hexdigest()
+        key = (getattr(worker, "model", None), input_hash, seed, recycles)
         hit = cache.get(key)
         if hit is not None:
             return {**hit, "seconds": 0.0, "reused_fold": hit["cif"]}
     output.mkdir()
-    job = binder_job(template, sequence)
     raw = (json.dumps(clean(job), indent=2, allow_nan=False) + "\n").encode()
     if retention == "debug":
         (output / "prediction_input.json").write_bytes(raw)
@@ -297,7 +306,16 @@ def with_binder_template(job, cif_path, binder_chain="A"):
 
 
 def fold_candidates(
-    worker, template, sequences, directory, *, recycles, retention, cache, workers
+    worker,
+    template,
+    sequences,
+    directory,
+    *,
+    recycles,
+    retention,
+    cache,
+    workers,
+    scorer=None,
 ):
     """Fold one cycle's MPNN samples, one candidate record per sample.
 
@@ -311,7 +329,7 @@ def fold_candidates(
 
     def fold(item):
         sequence, sample = item
-        return sequence, score_fold(
+        return sequence, (scorer or score_fold)(
             worker,
             template,
             sequence,
@@ -493,6 +511,17 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
     holo_folds, apo_folds = {}, {}
     binder, binder_kind = binder_entity(template)
     length = len(binder["sequence"])
+    spec = getattr(args, "design_spec", None)
+    requirements = (
+        Requirements.from_snapshot(spec["requirements"]) if spec else Requirements()
+    )
+    plan = TargetPlan.from_snapshot(spec["targets"], template) if spec else TargetPlan()
+    scorer = (
+        partial(score_contexts, score_fold, plan=plan, requirements=requirements)
+        if spec
+        else score_fold
+    )
+    ranking = "objective_score" if spec else "iptm"
 
     given = getattr(args, "binder_seq", None)
     sequence = percent_x(
@@ -509,6 +538,17 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         sequence, fixed = antibody_mask(
             binder["sequence"], args.cdr_positions, percent=args.cdr_percent_x
         )
+    for position, identity in requirements.fixed.items():
+        if position in fixed and fixed[position] != identity:
+            raise ValueError(
+                "Motif identity conflicts with the fixed antibody framework"
+            )
+        fixed[position] = identity
+    if fixed:
+        letters = list(sequence)
+        for position, identity in fixed.items():
+            letters[position] = identity
+        sequence = "".join(letters)
     soft_input = None
     hallucination_record = None
     if getattr(args, "workflow", "percent_x") == "hallucination":
@@ -568,6 +608,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             },
             environment=mpnn.environment,
             fixed_positions=fixed,
+            **({"requirements": requirements, "target_plan": plan} if spec else {}),
         )
     if getattr(args, "workflow", "percent_x") == "gumbel":
         scale = args.gumbel_scale
@@ -593,8 +634,8 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         write(
             run / "sequence_constraints.json",
             {
-                "binder_type": "antibody",
-                "cdr_positions": args.cdr_positions,
+                "binder_type": getattr(args, "binder_type", "protein"),
+                "cdr_positions": getattr(args, "cdr_positions", None),
                 "fixed_identities": fixed,
             },
         )
@@ -602,7 +643,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
     if not isinstance(folders, dict):
         folders = {args.model: folders}
     folder = folders[args.model]
-    initial = score_fold(
+    initial = scorer(
         folder,
         template,
         sequence,
@@ -739,6 +780,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             retention=retention,
             cache=holo_folds,
             workers=getattr(args, "fold_workers", 2),
+            scorer=scorer if spec else None,
         )
         candidates = []
         for sample, sequence in enumerate(sequences):
@@ -758,6 +800,11 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                 if binder_kind == "protein"
                 else float("nan")
             )
+            if candidate.get("context_scores") and binder_kind == "protein":
+                candidate["binder_rg"] = max(
+                    binder_rg(value["cif"], sequence)["rg_angstrom"]
+                    for value in candidate["context_scores"].values()
+                )
 
             # A nucleic binder has no CA atoms, so Rg is NaN and the gate does
             # not apply; the reference has no design-time Rg gate either.
@@ -770,6 +817,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                 and candidate["ala"] <= max_alanine
                 and candidate["plddt"] > high_plddt
                 and candidate["iptm"] > high_iptm
+                and candidate.get("requirements_passed", True)
             )
             candidate["apo_checked"] = False
 
@@ -790,7 +838,14 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                     retention=retention,
                     cache=apo_folds,
                 )
-                rmsd = binder_apo_holo_rmsd(candidate["cif"], apo["cif"])
+                holo_paths = (
+                    [value["cif"] for value in candidate["context_scores"].values()]
+                    if candidate.get("context_scores")
+                    else [candidate["cif"]]
+                )
+                rmsd = max(
+                    binder_apo_holo_rmsd(path, apo["cif"]) for path in holo_paths
+                )
                 candidate.update(
                     apo_checked=True, apo_rmsd=rmsd, apo_plddt=apo["plddt"]
                 )
@@ -829,8 +884,17 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                         "mpnn_aa_bias": "" if model_type == "na_mpnn" else bias,
                         "mpnn_model_type": model_type,
                         "alanine_percentage": candidate["ala"],
-                        "selection_metric": "iptm",
+                        "selection_metric": ranking,
                         "apo_checked": candidate["apo_checked"],
+                        **(
+                            {
+                                "objective_score": candidate["objective_score"],
+                                "context_scores": candidate["context_scores"],
+                                "requirements_passed": candidate["requirements_passed"],
+                            }
+                            if spec
+                            else {}
+                        ),
                     }
                 )
             candidates.append(candidate)
@@ -853,11 +917,11 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                 selected = max(stable, key=lambda c: c["apo_plddt"])
             else:
                 selected = choose_compact_candidate(
-                    pool, "iptm", high_iptm, require_rg=binder_kind == "protein"
+                    pool, ranking, high_iptm, require_rg=binder_kind == "protein"
                 )
         else:
             selected = choose_compact_candidate(
-                pool, "iptm", high_iptm, require_rg=binder_kind == "protein"
+                pool, ranking, high_iptm, require_rg=binder_kind == "protein"
             )
         if selected is not None:
             current = selected
@@ -866,15 +930,16 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             record[f"cycle_{cycle + 1}_sequence"] = selected["seq"]
             preferred = selected["binder_rg"] < rg_preferred
             improve = (preferred and not best_preferred) or (
-                preferred == best_preferred and selected["iptm"] > best_score
+                preferred == best_preferred and selected[ranking] > best_score
             )
             if (
                 selected["ala"] <= max_alanine
                 and selected["iptm"] > high_iptm
                 and improve
+                and selected.get("requirements_passed", True)
             ):
                 best_score, best_sequence, best_cycle = (
-                    selected["iptm"],
+                    selected[ranking],
                     selected["seq"],
                     cycle + 1,
                 )
@@ -895,7 +960,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         best_score=best_score if best_sequence else None,
         best_sequence=best_sequence,
         best_cycle=best_cycle,
-        selection_metric="iptm",
+        selection_metric=ranking,
         complete=True,
     )
     return record, cycles, accepted
@@ -903,6 +968,105 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
 
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
+    objective = parser.add_argument_group(
+        "target objectives and structural requirements"
+    )
+    objective.add_argument(
+        "--target-objective",
+        choices=("joint", "dual", "bispecific"),
+        default="joint",
+        help="dual evaluates each antigen separately; bispecific also evaluates their joint complex; every context must pass",
+    )
+    objective.add_argument(
+        "--target-groups",
+        help="antigen groups, e.g. B+C,D; groups must partition every target chain",
+    )
+    objective.add_argument(
+        "--interface-distance",
+        type=float,
+        default=8.0,
+        help="maximum binder–antigen heavy-atom distance in each dual/bispecific context (angstroms)",
+    )
+    objective.add_argument(
+        "--contact",
+        action="append",
+        default=[],
+        metavar="A:10,B:25@8",
+        help="binder-target heavy-atom contact; repeatable, one-based sequence positions",
+    )
+    objective.add_argument(
+        "--pocket",
+        action="append",
+        default=[],
+        metavar="B:20-25@8",
+        help="every listed target residue must contact some binder residue; repeatable",
+    )
+    objective.add_argument(
+        "--restraint-weight",
+        type=float,
+        default=1.0,
+        help="weight of normalized distance-restraint losses and coordinate-violation penalties",
+    )
+    objective.add_argument(
+        "--motif-structure",
+        type=Path,
+        help="PDB/mmCIF supplying a fixed structural motif",
+    )
+    objective.add_argument("--motif-chain", default="A")
+    objective.add_argument(
+        "--motif-residues", help="one-based source sequence positions, e.g. 5-10,20-24"
+    )
+    objective.add_argument(
+        "--motif-positions",
+        help="matching positions in the binder; defaults to source positions",
+    )
+    objective.add_argument(
+        "--motif-rmsd-threshold",
+        type=float,
+        default=2.0,
+        help="maximum aligned N/CA/C motif RMSD, angstroms",
+    )
+    objective.add_argument(
+        "--motif-distance-tolerance",
+        type=float,
+        default=1.5,
+        help="allowed representative-atom distance interval around the reference, angstroms",
+    )
+    alignment = parser.add_argument_group("target MSAs")
+    alignment.add_argument(
+        "--msa-mode",
+        choices=("single", "auto", "search"),
+        default="single",
+        help="auto searches missing target MSAs; search replaces target unpaired MSAs; both use the shared cache",
+    )
+    alignment.add_argument(
+        "--msa-search-binary", default=os.environ.get("PROTEINHUNTERS_MSA_BINARY")
+    )
+    alignment.add_argument(
+        "--msa-server",
+        default=os.environ.get(
+            "PROTEINHUNTERS_MSA_SERVER", "https://api.colabfold.com"
+        ),
+    )
+    alignment.add_argument(
+        "--msa-database-id",
+        default="colabfold-current",
+        help="database identity included in the cache key; cached alignments stay frozen until refresh",
+    )
+    alignment.add_argument(
+        "--msa-cache",
+        type=Path,
+        default=Path(
+            os.environ.get(
+                "PROTEINHUNTERS_MSA_CACHE", Path.home() / ".cache/proteinhunters/msa"
+            )
+        ),
+    )
+    alignment.add_argument(
+        "--no-msa-cache", dest="msa_cache", action="store_const", const=None
+    )
+    alignment.add_argument("--msa-refresh", action="store_true")
+    alignment.add_argument("--msa-timeout", type=float, default=1200)
     source = parser.add_argument_group(
         "target",
         "Either a prepared job file, or the target spelled out on the command line",
@@ -1525,6 +1689,40 @@ def main(argv=None):
             args.workflow == "hallucination" and args.model in BONDED_FEATURE
         ),
     )
+    try:
+        if (args.motif_residues or args.motif_positions) and not args.motif_structure:
+            raise ValueError("Motif selections require --motif-structure")
+        if args.motif_structure and not args.motif_residues:
+            raise ValueError("--motif-structure requires --motif-residues")
+        motif = (
+            Motif.read(
+                args.motif_structure,
+                args.motif_chain,
+                args.motif_residues,
+                args.motif_positions,
+                rmsd=args.motif_rmsd_threshold,
+                tolerance=args.motif_distance_tolerance,
+            )
+            if args.motif_structure
+            else None
+        )
+        requirements = Requirements(
+            motif,
+            tuple(Contact.parse(value) for value in args.contact),
+            tuple(Pocket.parse(value) for value in args.pocket),
+            args.restraint_weight,
+        )
+        requirements.validate(template)
+        plan = TargetPlan.build(
+            template, args.target_objective, args.target_groups, args.interface_distance
+        )
+        args.design_spec = (
+            {"requirements": requirements.snapshot(), "targets": plan.snapshot()}
+            if requirements.active or plan.mode != "joint"
+            else None
+        )
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+        parser.error(str(error))
     if args.binder_type == "antibody":
         if not args.cdr_positions:
             detected, info = detect_cdr_positions(
@@ -1549,6 +1747,11 @@ def main(argv=None):
         )
         if len(fixed) == len(template["sequences"][0]["protein"]["sequence"]):
             parser.error("At least one antibody residue must be designable")
+        if any(
+            position in fixed and fixed[position] != identity
+            for position, identity in requirements.fixed.items()
+        ):
+            parser.error("Motif identity conflicts with the fixed antibody framework")
     elif args.cdr_positions:
         parser.error("--cdr-positions requires --binder-type antibody")
     import subprocess
@@ -1569,6 +1772,39 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "campaign").mkdir()
     write(args.output / "configuration.json", vars(args))
+
+    if args.msa_mode != "single":
+        from proteinhunters.msa import MSASearch, target_msas
+
+        try:
+            search = MSASearch(
+                args.msa_search_binary,
+                cache=args.msa_cache,
+                server=args.msa_server,
+                database_id=args.msa_database_id,
+                timeout=args.msa_timeout,
+                refresh=args.msa_refresh,
+            )
+            template, msa_records = target_msas(
+                template,
+                search,
+                args.output / "msa",
+                force_search=args.msa_mode == "search",
+            )
+            write(
+                args.output / "msa.json",
+                {"mode": args.msa_mode, "targets": msa_records},
+            )
+        except Exception:
+            write(
+                args.output / "failure.json",
+                {"stage": "msa", "error": traceback.format_exc()},
+            )
+            write(
+                args.output / "summary.json",
+                {"all_complete": False, "stage": "msa", "accepted": 0},
+            )
+            raise
 
     write(args.output / "input.json", template)
 
@@ -1686,7 +1922,12 @@ def main(argv=None):
         if accepted:
             try:
                 exported = export_designs(
-                    args.output, template, accepted, target_hash, args.model
+                    args.output,
+                    template,
+                    accepted,
+                    target_hash,
+                    args.model,
+                    **({"design_spec": args.design_spec} if args.design_spec else {}),
                 )
             except Exception as error:
                 export_error = error

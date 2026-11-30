@@ -16,6 +16,7 @@ import gemmi
 import numpy as np
 
 from proteinhunters import design_scores
+from proteinhunters.constraints import Requirements
 from proteinhunters.gradients import CYCLIC_RELPOS_FEATURE
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.layout import apply_defaults, unresolved_message
@@ -26,6 +27,7 @@ from proteinhunters.metrics import (
     native_plddt,
 )
 from proteinhunters.native import NativeSession, sha256
+from proteinhunters.objectives import TargetPlan, score_contexts
 
 NATIVE_RECYCLES = {"boltz2": 3, "chai1": 3}
 
@@ -77,6 +79,16 @@ def check_design(design, model, role):
     sequence = (design / "generated.fasta").read_text().splitlines()[1]
     if sequence != entity[kind]["sequence"]:
         raise ValueError("Generated sequence and saved input differ")
+    if config.get("design_spec"):
+        spec = config["design_spec"]
+        requirements = Requirements.from_snapshot(spec["requirements"])
+        requirements.validate(job)
+        TargetPlan.from_snapshot(spec["targets"], job)
+        if any(
+            sequence[position] != identity
+            for position, identity in requirements.fixed.items()
+        ):
+            raise ValueError("Exported sequence changed a protected motif residue")
     target_hash = hashlib.sha256(
         json.dumps(targets, sort_keys=True).encode()
     ).hexdigest()
@@ -166,6 +178,9 @@ def publish_fold(result, output, name, *, retention="standard"):
             metrics[key] = value
     pair = np.asarray(summary.get("chain_pair_iptm", []))
     if pair.ndim == 2 and pair.shape[0] > 1:
+        metrics["per_target_confidence"] = design_scores.chain_pair_scores(
+            {**summary, "chain_ids": full["token_chain_ids"]}
+        )
         metrics["iptm_global"] = metrics["iptm"]
         metrics["iptm"] = float(np.max(pair[0, 1:]))
 
@@ -187,6 +202,46 @@ def publish_fold(result, output, name, *, retention="standard"):
         result["provenance"]["published_structure"] = str(destination.resolve())
         write(Path(source).parent / "native.json", result["provenance"])
     return destination, metrics
+
+
+def fold_target_contexts(
+    worker, job, sequence, output, *, plan, requirements, seed, recycles, retention
+):
+    """Independently refold every saved target context without design restraints."""
+    native_results = {}
+
+    def refold_context(worker, context, sequence, directory):
+        directory.mkdir(parents=True, exist_ok=True)
+        result = worker.predict(
+            json.dumps(context, allow_nan=False).encode(),
+            directory / "native-holo",
+            seed=seed,
+            recycles=recycles,
+            steps=200,
+            samples=1,
+        )
+        path, scores = publish_fold(result, directory, "holo", retention=retention)
+        native_results[str(path)] = (result, scores)
+        return {
+            "cif": str(path),
+            "iptm": scores["iptm"],
+            "ipsae": scores["ipsae"],
+            "plddt": scores["plddt"],
+            "per_target_confidence": scores.get("per_target_confidence", {}),
+            "seconds": result["provenance"]["client_seconds"],
+        }
+
+    combined = score_contexts(
+        refold_context,
+        worker,
+        job,
+        sequence,
+        output,
+        plan=plan,
+        requirements=requirements,
+    )
+    result, metrics = native_results[combined["cif"]]
+    return combined, result, metrics
 
 
 def main(argv=None):
@@ -258,17 +313,48 @@ def main(argv=None):
                     job, config, sequence, target_hash, validation = check_design(
                         design, args.model, args.role
                     )
-                    holo = worker.predict(
-                        design / "prediction_input.json",
-                        output / "native-holo",
-                        seed=args.seed,
-                        recycles=recycles,
-                        steps=200,
-                        samples=1,
-                    )
-                    holo_path, holo_metrics = publish_fold(
-                        holo, output, "holo", retention=args.retention
-                    )
+                    context_scores = None
+                    if config.get("design_spec"):
+                        spec = config["design_spec"]
+                        requirements = Requirements.from_snapshot(spec["requirements"])
+                        plan = TargetPlan.from_snapshot(spec["targets"], job)
+                        combined, holo, original_metrics = fold_target_contexts(
+                            worker,
+                            job,
+                            sequence,
+                            output / "contexts",
+                            plan=plan,
+                            requirements=requirements,
+                            seed=args.seed,
+                            recycles=recycles,
+                            retention=args.retention,
+                        )
+                        holo_path = Path(combined["cif"])
+                        holo_metrics = {
+                            **original_metrics,
+                            "iptm": combined["iptm"],
+                            "ipsae": combined["ipsae"],
+                            "plddt": combined["plddt"],
+                        }
+                        context_scores = combined["context_scores"]
+                        write(output / "contexts.json", context_scores)
+                        validation.update(
+                            target_objective=plan.mode,
+                            all_target_contexts_refolded=True,
+                            requirements_passed=combined["requirements_passed"],
+                        )
+                    else:
+                        holo = worker.predict(
+                            design / "prediction_input.json",
+                            output / "native-holo",
+                            seed=args.seed,
+                            recycles=recycles,
+                            steps=200,
+                            samples=1,
+                        )
+                        holo_path, holo_metrics = publish_fold(
+                            holo, output, "holo", retention=args.retention
+                        )
                     if args.retention == "debug":
                         np.savez(
                             output / "confidence_arrays.npz",
@@ -336,6 +422,15 @@ def main(argv=None):
                         apo_profile=apo["provenance"],
                         post_mpnn_af3_validated=False,
                         independent_validation_complete=args.role == "independent",
+                        **(
+                            {
+                                "context_scores": context_scores,
+                                "requirements_passed": combined["requirements_passed"],
+                                "target_objective": combined["target_objective"],
+                            }
+                            if context_scores is not None
+                            else {}
+                        ),
                     )
                     for key in (
                         "run_id",

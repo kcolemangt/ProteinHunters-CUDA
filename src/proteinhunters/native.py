@@ -132,6 +132,51 @@ def job_bytes(job):
     return path.read_bytes()
 
 
+def restore_chain_ids(document, structure, full, summary):
+    """Restore request labels after native models emit positional A/B/... labels.
+
+    Independent target C may become the second native chain B. Mapping by the
+    validated token order preserves its identity for restraints and assessment.
+    Coordinates and confidence values are unchanged.
+    """
+    expected = []
+    for entity in document["sequences"]:
+        labels = next(iter(entity.values()))["id"]
+        expected.extend(labels if isinstance(labels, list) else [labels])
+    observed = list(dict.fromkeys(full["token_chain_ids"]))
+    if len(observed) != len(expected) or len(set(expected)) != len(expected):
+        raise ValueError("Native prediction changed the requested chain count")
+    if observed == expected:
+        return structure, {}
+    import gemmi
+
+    mapping = dict(zip(observed, expected))
+    model = gemmi.read_structure(str(structure))
+    if len(model) != 1 or set(chain.name for chain in model[0]) != set(observed):
+        raise ValueError("Structure and confidence chain identities disagree")
+    # Assign every name from its original value, avoiding cascaded substitutions.
+    for chain in model[0]:
+        label = mapping[chain.name]
+        chain.name = label
+        for residue in chain:
+            residue.subchain = label
+    model.setup_entities()
+    destination = structure.with_suffix(".cif")
+    temporary = destination.with_name(destination.stem + ".chains.cif")
+    model.make_mmcif_document().write_file(str(temporary))
+    temporary.replace(destination)
+    if structure != destination:
+        structure.unlink()
+    for data, keys in (
+        (full, ("token_chain_ids", "atom_chain_ids")),
+        (summary, ("chain_ids",)),
+    ):
+        for key in keys:
+            if key in data:
+                data[key] = [mapping.get(label, label) for label in data[key]]
+    return destination, mapping
+
+
 def discard_confidence_arrays(stem):
     """Delete the big per-token arrays now that `confidence` has parsed them.
 
@@ -417,6 +462,19 @@ class NativeSession:
             full, summary = confidence(
                 structure.with_suffix(""), require_ranking=not self.is_ef2
             )
+            original_structure = structure
+            structure, chain_mapping = restore_chain_ids(
+                document, structure, full, summary
+            )
+            if chain_mapping:
+                record["chain_identity_mapping"] = chain_mapping
+                for suffix, data in (
+                    ("_confidences.json", full),
+                    ("_summary_confidences.json", summary),
+                ):
+                    original_structure.with_name(
+                        original_structure.stem + suffix
+                    ).write_text(json.dumps(data) + "\n")
             discard_confidence_arrays(structure.with_suffix(""))
             record.update(status="completed", structure_sha256=sha256(structure))
         except BaseException as error:

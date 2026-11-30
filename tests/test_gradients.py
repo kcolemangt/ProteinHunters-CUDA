@@ -105,6 +105,24 @@ def test_worker_must_acknowledge_requested_conditioning(tmp_path):
     assert w.closed and w.process.poll() is not None
 
 
+def test_old_worker_cannot_silently_ignore_distance_restraints(tmp_path):
+    legacy = worker(tmp_path)
+    path = tmp_path / "restraints.txt"
+    path.write_text("PH_DISTANCE_RESTRAINTS 1 1\n0 8 1 1\n0 1\n")
+    session = GradientSession(
+        legacy.binary,
+        legacy.bundle,
+        legacy.features,
+        legacy.output,
+        tokens=2,
+        timeout=PATIENT,
+        distance_restraints=path,
+    )
+    with pytest.raises(ValueError, match="protocol version"):
+        session.start()
+    assert session.closed and session.process.poll() is not None
+
+
 def test_worker_must_acknowledge_full_prepared_msa(tmp_path):
     w = worker(tmp_path)
     idx = w.features / "model.idx"

@@ -91,6 +91,7 @@ def defaults(model=None):
         "mpnn_entrypoint": base / "native" / "LigandMPNN" / "run.py",
         "featurizer": native / "cpp" / "featurise" / "af3-featurise",
         "gradient_binary": base / "build" / "grad" / "design_server",
+        "msa_search_binary": native / "cpp/featurise/msa-search",
     }
 
 

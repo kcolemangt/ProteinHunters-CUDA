@@ -3,7 +3,7 @@ recursive-include licenses *.txt
 recursive-include docs *.md *.json
 recursive-include tools *.py *.sh
 recursive-include vendor *.tar.gz *.commit *.md
-recursive-include examples *.py *.json *.md *.fasta
+recursive-include examples *.py *.json *.md *.fasta *.cif
 recursive-include tests *.py *.json *.csv *.pdb *.npz
 prune native
 prune build

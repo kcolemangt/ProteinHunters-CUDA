@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/yehlincho/proteinhunters-native.git",
-  "commit": "395d060fd925ed5075020bdb360af73433c2ade0",
-  "tree": "98912692d048fedbac768e4e889b5a94badddf98",
+  "commit": "5265fe4b037b709a2180711efe8f215544f1c22d",
+  "tree": "66b41483bcd1822f4542158e1a6b8810e47f95ca",
   "source_directory": "native/colabfold-cuda",
   "upstream": {
     "repository": "https://github.com/sokrypton/colabfold-cuda",
@@ -9,7 +9,7 @@
   },
   "bundled_source": {
     "archive": "vendor/colabfold-cuda.tar.gz",
-    "sha256": "ce46498beb8b70d2c60b7122948491118aa8939a2f55a0d64a9d55ac223d3fa0",
+    "sha256": "b8505686476ccc27cf3b1e67e33f0d1bd82c00b4da6b3612562fa2cb7a16d003",
     "commit_object": "vendor/colabfold-cuda.commit"
   }
 }
