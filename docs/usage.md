@@ -47,9 +47,11 @@ command without running it. Fixed identities are preserved through
 optimization and redesign. Automatic CDR detection is optional and requires an
 ANARCI installation; explicit ranges do not.
 
-To supply scaffold coordinates while withholding CDR coordinates, use
-`--framework-template parent.pdb --framework-template-chain H`. This optional
-antibody PercentX route works without an antibody MSA, preserves the template
+Antibody PercentX defaults to single-sequence antibody input with a framework
+template. Supply `--framework-template parent.pdb --framework-template-chain H`;
+CDR coordinates are withheld. Use `--no-framework-template` for an explicit
+untemplated run, or `--framework-msa` for an explicit MSA-based alternative.
+The default preserves the template
 across cycles and refuses unsupported backends. See the
 [framework-template guide](framework-template.md) for scFv linker selections,
 the nine qualified backends and measured limitations.

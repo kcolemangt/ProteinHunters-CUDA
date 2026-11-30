@@ -5,9 +5,17 @@ import copy
 import gemmi
 import pytest
 
-from proteinhunters.framework_template import framework_template
+from proteinhunters.framework_template import (
+    FRAMEWORK_TEMPLATE_MODELS,
+    framework_template,
+)
 from proteinhunters.job_spec import build
-from proteinhunters.workflows.generate import binder_job
+from proteinhunters.model_catalog import MODELS
+from proteinhunters.workflows.generate import (
+    binder_job,
+    build_parser,
+    validate_antibody_template_default,
+)
 from proteinhunters.workflows.generate import main as generate
 
 
@@ -122,4 +130,91 @@ def test_invalid_template_protocols_fail_before_gpu_startup(
         )
     assert exit_info.value.code == 2
     assert message in capsys.readouterr().err
+    assert not (tmp_path / "run").exists()
+
+
+def policy_args(model="alphafold3", *extra):
+    return build_parser().parse_args(
+        [
+            "--model",
+            model,
+            "--binder-type",
+            "antibody",
+            "--output",
+            "unused",
+            *extra,
+        ]
+    )
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_antibody_default_requires_template_on_every_compatible_model(model):
+    args = policy_args(model)
+    if model in FRAMEWORK_TEMPLATE_MODELS:
+        with pytest.raises(ValueError, match="defaults to single-sequence"):
+            validate_antibody_template_default(args)
+        args.framework_template = "parent.cif"
+        validate_antibody_template_default(args)
+    else:
+        with pytest.raises(ValueError, match="unsupported for"):
+            validate_antibody_template_default(args)
+        args.no_framework_template = True
+        validate_antibody_template_default(args)
+
+
+def test_explicit_single_sequence_and_msa_override_the_template_default():
+    validate_antibody_template_default(
+        policy_args("alphafold3", "--no-framework-template")
+    )
+    validate_antibody_template_default(
+        policy_args("alphafold3", "--framework-msa", "parent.a3m")
+    )
+    with pytest.raises(ValueError, match="conflicts"):
+        validate_antibody_template_default(
+            policy_args(
+                "alphafold3",
+                "--framework-template",
+                "parent.cif",
+                "--no-framework-template",
+            )
+        )
+
+
+def test_non_antibody_and_gradient_defaults_are_unchanged():
+    validate_antibody_template_default(
+        policy_args("alphafold3", "--binder-type", "protein")
+    )
+    validate_antibody_template_default(
+        policy_args("alphafold3", "--workflow", "gumbel")
+    )
+
+
+def test_missing_default_scaffold_fails_before_creating_output(tmp_path, capsys):
+    with pytest.raises(SystemExit) as info:
+        generate(
+            [
+                "--model",
+                "alphafold3",
+                "--binder-type",
+                "antibody",
+                "--binder-seq",
+                "ACDEFGHIK",
+                "--target-seq",
+                "GGG",
+                "--cdr-positions",
+                "3-4",
+                "--output",
+                str(tmp_path / "run"),
+                "--binary",
+                "unused",
+                "--weights-root",
+                "unused",
+                "--mpnn-python",
+                "unused",
+                "--mpnn-entrypoint",
+                "unused",
+            ]
+        )
+    assert info.value.code == 2
+    assert "Supply --framework-template" in capsys.readouterr().err
     assert not (tmp_path / "run").exists()

@@ -127,6 +127,8 @@ EXAMPLES = {
         proteinhunters-generate --model boltz2 --workflow percent_x {SHORT}
           --target-seq {PDL1} --binder-seq {VHH} --binder-type antibody
           --cdr-positions {CDR_POSITIONS}
+          --framework-template {ROOT}/examples/design/vhh-framework.cif
+          --framework-template-chain A
           --output {OUT}/antibody_cdr
     """,
     # 8. Refine a binder you already have — from RFdiffusion, from an earlier

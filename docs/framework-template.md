@@ -1,9 +1,21 @@
 # Antibody design with a masked framework template
 
-Antibody PercentX design can use **single-sequence antibody input plus a fixed
+Antibody PercentX design defaults to **single-sequence antibody input plus a fixed
 framework structural template**, while redesigning the CDRs. This is separate
 from the [framework-MSA option](antibody-msa.md). Supplying framework coordinates
 does not require supplying homologous antibody sequences.
+
+Supply the parent coordinates with `--framework-template`; missing coordinates
+produce a clear error before GPU startup. `--no-framework-template` explicitly
+selects ordinary single-sequence antibody design without the framework prior.
+Supplying `--framework-msa` explicitly selects framework-MSA design; add a
+framework template as well only when intentionally testing the combination.
+Protein-binder and gradient-workflow defaults are unchanged.
+
+The runnable VHH example uses the bundled `examples/design/vhh-framework.cif`,
+a predicted unmodified-parent framework with CDR atoms and terminal extensions
+removed. It is an illustrative scaffold, not an experimentally validated binder.
+Use coordinates matching your own parent sequence for other antibodies.
 
 The completed [nine-model paired design study](framework-template-design.md)
 extends the execution checks below to 162 campaigns and two common AF3 assessment
@@ -71,7 +83,8 @@ backends respond to it:
 
 `esmfold2` and `esmfold2_fast` do not consume structural templates in the pinned
 companion trunk. The new option refuses them, including when requested as cycling
-models. Native folding support here does not imply template support in gradient
+models. Use `--no-framework-template` explicitly for their single-sequence antibody
+PercentX route. Native folding support here does not imply template support in gradient
 hallucination; those are separate integrations.
 
 Each qualified backend predicted native 1RI8 VHH without antibody MSA under three

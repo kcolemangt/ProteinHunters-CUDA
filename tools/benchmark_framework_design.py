@@ -187,6 +187,8 @@ def main():
                 ]
                 if mode == "framework":
                     command += ["--framework-msa", str(input_dir / "framework.a3m")]
+                if mode == "single":
+                    command.append("--no-framework-template")
                 if mode == "template":
                     source = case["framework_template"]
                     command += [

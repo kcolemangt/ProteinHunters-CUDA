@@ -8,6 +8,10 @@ positive paired effect. These results support keeping the option model-dependent
 Only Protenix2's primary paired 95% interval was entirely above zero; every
 secondary interval included zero.
 
+The current [antibody PercentX default](framework-template.md) uses single-sequence
+input with a framework template. Benchmark controls explicitly request
+`--no-framework-template`; the measured results here remain unchanged.
+
 This experiment asks whether adding framework coordinates during CDR redesign
 improves the resulting sequences. The preceding
 [framework-template implementation audit](framework-template.md) established

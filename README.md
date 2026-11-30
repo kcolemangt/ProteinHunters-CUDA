@@ -28,7 +28,7 @@ workers share startup costs across designs in the same command.
 |---|---|
 | New protein binder | `--binder-length` and a target |
 | Refine an existing binder | `--binder-seq` and a target |
-| Antibody CDR redesign, including VHH and scFv | Framework sequence, `--binder-type antibody`, and explicit CDR intervals or ANARCI/HMMER |
+| Antibody CDR redesign, including VHH and scFv | Framework sequence and coordinates, `--binder-type antibody`, and explicit CDR intervals or ANARCI/HMMER |
 | Multimer protein target | Repeat `--target-seq` or separate chains with `:` |
 | Dual-target / bispecific optimization | `--target-objective dual` or `bispecific`; independent contexts and conservative per-antigen gates |
 | Motif scaffolding | `--motif-structure`, selected residues and binder positions; fixed identities, distance losses and RMSD gates |
@@ -53,10 +53,11 @@ The [framework-MSA study](docs/antibody-msa.md) extends this to ten known VHH/sc
 constructs and 36 matched CDR design campaigns. Framework-only MSAs strongly
 improve the tested AF3 VHH folds; benefits in design depend on the model and
 scaffold. Antibody PercentX design can opt in with `--framework-msa parent.a3m`.
-For single-sequence antibody design with known scaffold coordinates,
-[`--framework-template parent.pdb`](docs/framework-template.md) supplies only
-aligned non-CDR coordinates. Nine native folding backends are qualified;
-the two ESMFold2 variants are refused.
+Antibody PercentX defaults to single-sequence antibody input with a masked
+framework template: supply [`--framework-template parent.pdb`](docs/framework-template.md).
+Only aligned non-CDR coordinates are supplied. Nine backends are qualified;
+the two ESMFold2 variants require explicit `--no-framework-template` to run without
+templates. `--framework-msa` remains an explicit alternative.
 The [paired template-design comparison](docs/framework-template-design.md) runs
 162 campaigns across the nine compatible models. Mean scores often increase,
 but high-score counts change little; Protenix2 shows the clearest paired gain.
@@ -248,6 +249,7 @@ proteinhunters-generate --target-seq "$TARGET" --binder-length 20 --cyclic \
 VHH='MEVQLVESGGGLVQPGGSLRLSCAASGRTFSYNPMGWFRQAPGKGRELVAAISRTGGSTYYPDSVEGRFTISRDNAKRMVYLQMNSLRAEDTAVYYCAAAGVRAEDGRVRTLPSEYTFWGQGTQVTVSSLEHHHHHH'
 proteinhunters-generate --target-seq "$TARGET" --binder-seq "$VHH" \
   --binder-type antibody --cdr-positions 27-34,52-59,98-118 \
+  --framework-template examples/design/vhh-framework.cif --framework-template-chain A \
   --mpnn-model soluble_mpnn --model boltz2 --designs 1 --cycles 2 \
   --mpnn-samples 2 --output runs/antibody
 

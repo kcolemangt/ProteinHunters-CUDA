@@ -979,6 +979,36 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
     return record, cycles, accepted
 
 
+def validate_antibody_template_default(args):
+    """Require the requested antibody default unless conditioning is explicit."""
+    if args.no_framework_template and args.framework_template:
+        raise ValueError("--no-framework-template conflicts with --framework-template")
+    if args.binder_type != "antibody" or args.workflow != "percent_x":
+        if args.no_framework_template:
+            raise ValueError(
+                "--no-framework-template requires antibody PercentX design"
+            )
+        return
+    if args.framework_template or not (
+        args.no_framework_template or args.framework_msa
+    ):
+        unsupported = (
+            set([args.model] + (args.cycle_models or [])) - FRAMEWORK_TEMPLATE_MODELS
+        )
+        if unsupported:
+            raise ValueError(
+                "Framework templates are unsupported for: "
+                + ", ".join(sorted(unsupported))
+                + ". Use --no-framework-template for explicit single-sequence antibody design."
+            )
+        if not args.framework_template:
+            raise ValueError(
+                "Antibody PercentX defaults to single-sequence input with a masked framework template. "
+                "Supply --framework-template parent.pdb (and --framework-template-chain when needed), "
+                "or explicitly opt out with --no-framework-template."
+            )
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     objective = parser.add_argument_group(
@@ -1195,7 +1225,12 @@ def build_parser():
     parser.add_argument(
         "--framework-template",
         type=Path,
-        help="Parent PDB/mmCIF for antibody PercentX; removes CDR atoms and templates only aligned fixed framework positions",
+        help="Parent PDB/mmCIF required by default for antibody PercentX; removes CDR atoms and templates only aligned fixed framework positions",
+    )
+    parser.add_argument(
+        "--no-framework-template",
+        action="store_true",
+        help="Explicitly disable the default framework template for antibody PercentX; antibody input stays single-sequence unless --framework-msa is supplied",
     )
     parser.add_argument(
         "--framework-template-chain",
@@ -1721,6 +1756,10 @@ def main(argv=None):
         ),
     )
     try:
+        validate_antibody_template_default(args)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
         if (args.motif_residues or args.motif_positions) and not args.motif_structure:
             raise ValueError("Motif selections require --motif-structure")
         if args.motif_structure and not args.motif_residues:
@@ -1797,14 +1836,6 @@ def main(argv=None):
         if args.cycle_template:
             parser.error(
                 "--framework-template cannot be combined with --cycle-template, which supplies CDR coordinates"
-            )
-        unsupported = (
-            set([args.model] + (args.cycle_models or [])) - FRAMEWORK_TEMPLATE_MODELS
-        )
-        if unsupported:
-            parser.error(
-                "Framework templates are unsupported for: "
-                + ", ".join(sorted(unsupported))
             )
         protein = template["sequences"][0]["protein"]
         try:

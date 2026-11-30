@@ -158,6 +158,7 @@ def main(argv=None):
                 VHH,
                 "--binder-type",
                 "antibody",
+                "--no-framework-template",
                 "--cdr-positions",
                 CDRS,
                 "--cdr-percent-x",
