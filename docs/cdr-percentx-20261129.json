@@ -2034,6 +2034,12 @@
   },
   "interpretation_followup": {
     "report": "vhh-controls-20261129.json",
-    "note": "Query-only AF3 also fails experimental VHH positive controls; MSAs restore their framework accuracy, including in stock upstream AF3. The failed pilot screens do not establish intrinsic design misfolding. The 40 winners have not been rerun with MSAs; original scores are unchanged."
+    "note": "Query-only AF3 also fails experimental VHH positive controls; MSAs restore their framework accuracy, including in stock upstream AF3. The failed pilot screens do not establish intrinsic design misfolding. The 40 winners have not been rerun with MSAs; original scores are unchanged.",
+    "subsequent_framework_msa_study": {
+      "report": "antibody-msa-20261130.json",
+      "selected_unchanged_winners_reassessed": 4,
+      "full_percent_sweep_repeated": false,
+      "original_metrics_unchanged": true
+    }
   }
 }

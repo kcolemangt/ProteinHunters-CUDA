@@ -1,5 +1,9 @@
 # VHH controls across all eleven predictors
 
+The subsequent [framework-only MSA study](antibody-msa.md) extends these checks
+to ten experimental VHH/scFv constructs, reassesses four earlier designs and
+compares matched CDR design campaigns. This page retains the initial audit.
+
 **Low framework confidence is not confined to redesigned VHHs.** The unchanged
 example parent also scores poorly in several query-only predictors. Supplying
 MSAs restores high framework confidence and accurate experimental-control folds

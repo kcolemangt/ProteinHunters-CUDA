@@ -78,10 +78,13 @@ def prediction_job(case):
     if case.get("unpaired_msa"):
         validate_a3m(case["unpaired_msa"], case["sequence"])
         job["sequences"][0]["protein"]["unpairedMsa"] = case["unpaired_msa"]
+    if case.get("target_msa"):
+        validate_a3m(case["target_msa"], case["target"])
+        job["sequences"][1]["protein"]["unpairedMsa"] = case["target_msa"]
     return job
 
 
-def assess(result, case):
+def assess(result, case, *, rmsd_regions=("whole", "framework", "cdr")):
     """Use verified raw atom confidence and matching CA coordinates by position."""
     validate_regions(case)
     native_plddt(result["structure"], result["confidence"])
@@ -134,7 +137,7 @@ def assess(result, case):
             or not np.isfinite(reference_xyz).all()
         ):
             raise ValueError("Malformed experimental coordinate mapping")
-        for region in ("whole", "framework", "cdr"):
+        for region in rmsd_regions:
             eligible = set(case["annotation"]["regions"][region])
             selected = [
                 i for i, position in enumerate(positions) if position in eligible

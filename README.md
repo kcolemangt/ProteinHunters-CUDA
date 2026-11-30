@@ -49,6 +49,10 @@ The [VHH control audit across all eleven models](docs/vhh-controls.md) shows tha
 this query-only AF3 setting also fails known folding controls; MSAs restore their
 accuracy. Native full ESMFold2 with supplied MSAs currently requires `--exact`
 for reliable structures on those controls; its fast-mode failure remains unresolved.
+The [framework-MSA study](docs/antibody-msa.md) extends this to ten known VHH/scFv
+constructs and 36 matched CDR design campaigns. Framework-only MSAs strongly
+improve the tested AF3 VHH folds; benefits in design depend on the model and
+scaffold. Antibody PercentX design can opt in with `--framework-msa parent.a3m`.
 
 ## Model and workflow support
 
@@ -198,6 +202,7 @@ Confidence thresholds are fractions between 0 and 1.
 | `--mpnn-temperature` | `0.1` | MPNN sampling temperature |
 | `--mpnn-model` | `auto` | Ligand MPNN for ligand/nucleic targets; otherwise ABMPNN for antibody binders or soluble MPNN for protein binders |
 | `--cdr-percent-x` | `100` | Percent of CDR positions eligible for redesign |
+| `--framework-msa` | off | Parent-query A3M for antibody PercentX; homolog CDRs are gapped and candidate queries refreshed |
 | `--high-iptm-threshold` | `0.8` | Candidate ipTM must exceed this |
 | `--high-plddt-threshold` | `0.8` | Candidate complex pLDDT must exceed this |
 | `--max-alanine-percentage` | `0.2` | Maximum alanine fraction |

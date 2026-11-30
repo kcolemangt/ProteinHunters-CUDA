@@ -9,8 +9,10 @@ candidate passing its quality screen. The current CDR default remains 100%.
 query-only AF3 setting also gives low framework confidence for known experimental
 VHHs and the unchanged parent. MSAs restore AF3 control accuracy, including in
 stock upstream AF3. Failed pilot screens are therefore not calibrated evidence
-of intrinsic design misfolding. The 40 winners have not been rerun with MSAs;
-the original numbers below remain unchanged.
+of intrinsic design misfolding. The subsequent [framework-MSA study](antibody-msa.md)
+reassesses four selected unchanged winners and runs new matched 100%-CDR design
+campaigns. It does not repeat the full percentage sweep. The original numbers
+below remain unchanged.
 
 ![Matched-seed antibody CDR PercentX comparison](assets/cdr-percentx.png)
 

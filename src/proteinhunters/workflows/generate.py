@@ -19,9 +19,15 @@ from pathlib import Path
 from proteinhunters.antibody import SCHEMES as ANTIBODY_SCHEMES
 from proteinhunters.antibody import detect_cdr_positions
 from proteinhunters.constraints import Contact, Motif, Pocket, Requirements
+from proteinhunters.framework_msa import framework_alignment, refresh_query
 from proteinhunters.gradients import GRADIENT_MODELS
 from proteinhunters.hallucination import default_recipe, hallucinate
-from proteinhunters.initialization import antibody_mask, gumbel_soft, percent_x
+from proteinhunters.initialization import (
+    antibody_mask,
+    cdr_positions,
+    gumbel_soft,
+    percent_x,
+)
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.job_spec import build as build_job
 from proteinhunters.layout import (
@@ -208,12 +214,15 @@ def resize_binder(template, *, length=None, sequence=None):
 def binder_job(template, sequence):
     job = copy.deepcopy(template)
     binder, *partner = binder_strands(job)
+    previous = binder["sequence"]
     binder["sequence"] = sequence
 
     for strand in partner:
         strand["sequence"] = reverse_complement(sequence)
 
-    if binder_self_msa_rows(binder):
+    if binder_self_msa_rows(binder) > 1:
+        binder["unpairedMsa"] = refresh_query(binder["unpairedMsa"], previous, sequence)
+    elif binder_self_msa_rows(binder):
         binder["unpairedMsa"] = self_msa(sequence)
     return job
 
@@ -1175,6 +1184,11 @@ def build_parser():
     )
     parser.add_argument("--cdr-positions", "--cdr_positions")
     parser.add_argument(
+        "--framework-msa",
+        type=Path,
+        help="Parent-query A3M for antibody PercentX design; homolog CDR columns are masked and the query is refreshed each fold",
+    )
+    parser.add_argument(
         "--cdr-definition",
         "--cdr_definition",
         "--cdr-scheme",
@@ -1754,6 +1768,25 @@ def main(argv=None):
             parser.error("Motif identity conflicts with the fixed antibody framework")
     elif args.cdr_positions:
         parser.error("--cdr-positions requires --binder-type antibody")
+    if args.framework_msa:
+        if args.binder_type != "antibody" or args.workflow != "percent_x":
+            parser.error("--framework-msa currently requires antibody PercentX design")
+        protein = template["sequences"][0]["protein"]
+        try:
+            protected = set(range(len(protein["sequence"]))) - cdr_positions(
+                args.cdr_positions, len(protein["sequence"])
+            )
+            protein["unpairedMsa"] = framework_alignment(
+                args.framework_msa.read_text(), protein["sequence"], protected
+            )
+            args.framework_msa_info = {
+                "sha256": hashlib.sha256(protein["unpairedMsa"].encode()).hexdigest(),
+                "rows": binder_self_msa_rows(protein),
+                "protected_positions": sorted(protected),
+                "homolog_cdrs": "gapped; query refreshed for each candidate",
+            }
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     import subprocess
 
     gpu = subprocess.check_output(
