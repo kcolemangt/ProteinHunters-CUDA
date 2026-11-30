@@ -20,6 +20,10 @@ from proteinhunters.antibody import SCHEMES as ANTIBODY_SCHEMES
 from proteinhunters.antibody import detect_cdr_positions
 from proteinhunters.constraints import Contact, Motif, Pocket, Requirements
 from proteinhunters.framework_msa import framework_alignment, refresh_query
+from proteinhunters.framework_template import (
+    FRAMEWORK_TEMPLATE_MODELS,
+    framework_template,
+)
 from proteinhunters.gradients import GRADIENT_MODELS
 from proteinhunters.hallucination import default_recipe, hallucinate
 from proteinhunters.initialization import (
@@ -1189,6 +1193,19 @@ def build_parser():
         help="Parent-query A3M for antibody PercentX design; homolog CDR columns are masked and the query is refreshed each fold",
     )
     parser.add_argument(
+        "--framework-template",
+        type=Path,
+        help="Parent PDB/mmCIF for antibody PercentX; removes CDR atoms and templates only aligned fixed framework positions",
+    )
+    parser.add_argument(
+        "--framework-template-chain",
+        help="Protein chain in --framework-template; required when the file contains multiple protein chains",
+    )
+    parser.add_argument(
+        "--framework-template-positions",
+        help="Optional 1-based query ranges to template, with CDRs always excluded; use antibody domain spans to exclude scFv linkers and tags",
+    )
+    parser.add_argument(
         "--cdr-definition",
         "--cdr_definition",
         "--cdr-scheme",
@@ -1768,6 +1785,45 @@ def main(argv=None):
             parser.error("Motif identity conflicts with the fixed antibody framework")
     elif args.cdr_positions:
         parser.error("--cdr-positions requires --binder-type antibody")
+    if (
+        args.framework_template_chain or args.framework_template_positions
+    ) and not args.framework_template:
+        parser.error("Framework template selections require --framework-template")
+    if args.framework_template:
+        if args.binder_type != "antibody" or args.workflow != "percent_x":
+            parser.error(
+                "--framework-template currently requires antibody PercentX design"
+            )
+        if args.cycle_template:
+            parser.error(
+                "--framework-template cannot be combined with --cycle-template, which supplies CDR coordinates"
+            )
+        unsupported = (
+            set([args.model] + (args.cycle_models or [])) - FRAMEWORK_TEMPLATE_MODELS
+        )
+        if unsupported:
+            parser.error(
+                "Framework templates are unsupported for: "
+                + ", ".join(sorted(unsupported))
+            )
+        protein = template["sequences"][0]["protein"]
+        try:
+            entry, args.framework_template_info = framework_template(
+                args.framework_template,
+                protein["sequence"],
+                cdr_positions(args.cdr_positions, len(protein["sequence"])),
+                chain=args.framework_template_chain,
+                positions=(
+                    cdr_positions(
+                        args.framework_template_positions, len(protein["sequence"])
+                    )
+                    if args.framework_template_positions
+                    else None
+                ),
+            )
+            protein["templates"] = [entry]
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
     if args.framework_msa:
         if args.binder_type != "antibody" or args.workflow != "percent_x":
             parser.error("--framework-msa currently requires antibody PercentX design")

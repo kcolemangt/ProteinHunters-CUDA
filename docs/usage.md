@@ -47,6 +47,13 @@ command without running it. Fixed identities are preserved through
 optimization and redesign. Automatic CDR detection is optional and requires an
 ANARCI installation; explicit ranges do not.
 
+To supply scaffold coordinates while withholding CDR coordinates, use
+`--framework-template parent.pdb --framework-template-chain H`. This optional
+antibody PercentX route works without an antibody MSA, preserves the template
+across cycles and refuses unsupported backends. See the
+[framework-template guide](framework-template.md) for scFv linker selections,
+the nine qualified backends and measured limitations.
+
 Omit `--cdr-positions` and ANARCI numbers the chain and returns the loops as
 sequence indices, printed before the run starts. `--cdr-definition` selects which
 CDR definition is applied: `imgt` (default), `kabat`, `chothia`, `martin` or

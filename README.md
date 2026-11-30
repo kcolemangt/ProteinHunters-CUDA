@@ -53,6 +53,10 @@ The [framework-MSA study](docs/antibody-msa.md) extends this to ten known VHH/sc
 constructs and 36 matched CDR design campaigns. Framework-only MSAs strongly
 improve the tested AF3 VHH folds; benefits in design depend on the model and
 scaffold. Antibody PercentX design can opt in with `--framework-msa parent.a3m`.
+For single-sequence antibody design with known scaffold coordinates,
+[`--framework-template parent.pdb`](docs/framework-template.md) supplies only
+aligned non-CDR coordinates. Nine native folding backends are qualified;
+the two ESMFold2 variants are refused.
 The [eleven-designer comparison](docs/all-designer-framework-msa.md) tests this
 design option across every available model, with common AF3 validation of both
 conditions and paired results for each scaffold.
