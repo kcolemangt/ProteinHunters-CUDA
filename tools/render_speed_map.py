@@ -118,6 +118,11 @@ def main():
             facecolor="white",
             metadata={"Creator": "ProteinHunters Universe"},
         )
+        if extension == "svg":
+            path.write_text(
+                "\n".join(line.rstrip() for line in path.read_text().splitlines())
+                + "\n"
+            )
         print(path)
     plt.close(fig)
 
