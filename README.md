@@ -45,6 +45,10 @@ The [CDR PercentX comparison](docs/cdr-percentx.md) tests 25%, 50%, 75% and 100%
 with matched seeds, ABMPNN redesign and independent AF3 assessment. Higher masking
 increased sequence changes and average design-model scores in that pilot; no
 percentage yielded an assessed candidate passing the independent AF3 screen.
+The [VHH control audit across all eleven models](docs/vhh-controls.md) shows that
+this query-only AF3 setting also fails known folding controls; MSAs restore their
+accuracy. Native full ESMFold2 with supplied MSAs currently requires `--exact`
+for reliable structures on those controls; its fast-mode failure remains unresolved.
 
 ## Model and workflow support
 

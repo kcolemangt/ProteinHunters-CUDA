@@ -5,6 +5,13 @@ binders.** At 100%, both design models gave higher average best ipTM than at 25%
 but independent AF3 did not establish a consistently better setting or any
 candidate passing its quality screen. The current CDR default remains 100%.
 
+**Control follow-up:** the [all-model VHH audit](vhh-controls.md) found that this
+query-only AF3 setting also gives low framework confidence for known experimental
+VHHs and the unchanged parent. MSAs restore AF3 control accuracy, including in
+stock upstream AF3. Failed pilot screens are therefore not calibrated evidence
+of intrinsic design misfolding. The 40 winners have not been rerun with MSAs;
+the original numbers below remain unchanged.
+
 ![Matched-seed antibody CDR PercentX comparison](assets/cdr-percentx.png)
 
 ## What was tested
@@ -82,8 +89,8 @@ sequence exploration, not improved affinity. Lower values preserve more of the
 starting CDR sequence by construction.
 
 There is no basis here for replacing the global default or claiming a universal
-winner. The model disagreement and failed independent screens matter more than
-the modest rise in design-model confidence. A broader comparison should include
+winner. Model disagreement and the AF3 positive-control failure limit interpretation
+of the modest rise in design-model confidence. A broader comparison should include
 validated antibody–target pairs, target MSAs, multiple frameworks and mask
 selections, and independent experimental assessment.
 
