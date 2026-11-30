@@ -14,7 +14,7 @@ rather than a decision not to support it. Problems and questions belong in
 
 [Install](#install) · [Model support](#model-and-workflow-support) ·
 [Defaults](#common-defaults) · [Examples](#generate) ·
-[Validation](#predict-and-validate) · [Outputs](#output-structure)
+[Validation](#predict-and-validate) · [Speed map](#measured-speed) · [Outputs](#output-structure)
 
 ## What you can design
 
@@ -40,6 +40,11 @@ workers share startup costs across designs in the same command.
 | Cyclic peptide | `--cyclic` on a qualified model; positional encoding and explicit chemical bonds have separate support gates |
 | Target structural template | `--target-template`; see [usage](docs/usage.md) for conditioning limits |
 | Independent assessment | Export a candidate and run `proteinhunters-predict` with another model |
+
+The [CDR PercentX comparison](docs/cdr-percentx.md) tests 25%, 50%, 75% and 100%
+with matched seeds, ABMPNN redesign and independent AF3 assessment. Higher masking
+increased sequence changes and average design-model scores in that pilot; no
+percentage yielded an assessed candidate passing the independent AF3 screen.
 
 ## Model and workflow support
 
@@ -354,10 +359,60 @@ independent AF3 refolding of seven accepted exports. These are execution checks
 at a small budget on A100 80 GB hardware. They do not establish binding or
 scientific equivalence.
 
-Detailed startup, folding and design timings are in
-[historical benchmarks](docs/benchmarks.md), including differences in workloads,
-sampling budgets and reference environments. Use the measured configuration when
-interpreting a speed ratio.
+## Measured speed
+
+Recovered development measurements on **one A100 80 GB PCIe**, driver 555.52.04,
+CUDA 12.8, one job per card. These historical snapshots predate the latest feature
+commit; they are not fresh timings of its motif or multi-target workflows.
+Prediction and design-search columns use different workloads. Model accuracy and
+binding quality are outside this comparison.
+
+![Historical speed map for all 11 models: warm prediction and PD-L1 gradient search, with lower times faster](docs/assets/speed-map.png)
+
+| Model | Warm prediction, 3 recycles (s) | Warm prediction, 10 recycles (s) | PD-L1 search (ms/step) |
+|---|---:|---:|---:|
+| `boltz2` | 0.94 | 1.37 | 671 |
+| `alphafold3` | 0.82 | 1.19 | 506 |
+| `rosettafold3` | 0.85 | 1.21 | 568 |
+| `protenix2` | 1.15 | 2.00 | 979 |
+| `openbind0` | 0.87 | 1.21 | 507 |
+| `chai1` | 0.90 | 1.71 | 1016 |
+| `intellifold2` | 2.01 | 4.37 | 2282 |
+| `opendde` | 1.86 | 3.36 | 1520 |
+| `mol1` | 1.61 | 3.21 | 1313 |
+| `esmfold2` | 0.82 | 1.29 | 2050 |
+| `esmfold2_fast` | 0.71 | 0.93 | 1296 |
+
+Prediction uses a 94-residue binder and 117-residue target, bucket 256,
+200 diffusion steps, mixed precision; each value is a mean of three warm repeats.
+Search uses a 120-residue binder, 114-residue PD-L1 target and 1,024 MSA rows;
+values are medians over steps 1–124 of a 125-step search. Search includes the
+recorded ESMFold2 feature-refresh cost. Startup is excluded from these columns.
+
+### Historical comparisons
+
+| Recorded workload | Reference wall time (s) | Universe wall time (s) | Observed ratio |
+|---|---:|---:|---:|
+| ProteinHunter cycling, PD-L1 + 20-residue binder | 1,036.2 | 20.0 | 51.8× |
+| ProteinHunter cycling, PD-L1 + 120-residue binder | 2,671.3 | 21.7 | 123.1× |
+| BoltzDesign1 search, PD-L1, 125 steps | 254.1 | 92.7 | 2.7× |
+| JAX ESMFold2 cycling, PD-L1 | 135.5 | 27.9 | 4.9× |
+
+ProteinHunter comparisons use eight cycles and two MPNN samples per cycle.
+Apo-fold counts differ: 12 versus 9 for the 20-residue binder, and 27 total
+folds versus 16 for the 120-residue binder. Those observed ratios include unequal
+work and are **not matched-workload speedup guarantees**. BoltzDesign1 uses
+Boltz-1 while Universe uses Boltz2. The JAX whole-run comparison is dominated by
+environment-specific startup; the recorded warm-fold ratio is only **1.07×**.
+Except for the stated warm-prediction repeats, the comparison rows are single
+runs and have no measured run-to-run uncertainty.
+
+The [full benchmark notes](docs/benchmarks.md) retain startup, apo, ligand,
+cyclic and workflow-cost tables with workload details and limitations.
+[Download the vector speed map](docs/assets/speed-map.svg). Regenerate it from
+those tables with `uv run --no-project --with matplotlib python tools/render_speed_map.py`.
+New multi-target gradients reopen workers sequentially to limit GPU memory;
+these historical resident-worker timings do not represent that added cost.
 
 ## Check an installation
 

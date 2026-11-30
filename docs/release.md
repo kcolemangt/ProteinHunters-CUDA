@@ -20,10 +20,18 @@ target MSA search. Restraint-only sequence gradients were checked numerically on
 all 11 models. The combined GPU checks preserve rejected candidates and the
 initial IntelliFold2 memory failure; the final implementation evaluates gradient
 contexts sequentially. Its all-model bispecific rerun retains the full target
-alignments. The current suite passes 642 tests with five opt-in harness skips;
+alignments. The conditioning snapshot passed 642 tests with five opt-in harness skips;
 the core-only wheel and Python 3.9 floor each pass 611 tests with 36 explicit
 optional-dependency/harness skips. These checks do not establish useful binding
 or scaffolding quality.
+
+The [CDR PercentX pilot](cdr-percentx.md) adds 40 matched-seed antibody-design
+runs and independent AF3 assessment, with source scores, rejected outcomes and
+accepted-export follow-up kept separate. Higher masking increased substitutions
+and average design-model confidence; no assessed candidate passed the independent
+AF3 screen. Seven benchmark-reporting tests bring the full suite to 649 passing
+checks with five harness skips. The [restored speed map](../README.md#measured-speed)
+uses historical measurements and does not describe the current multi-target path.
 
 ## Installation and source identity
 

@@ -5,6 +5,18 @@ release checks. They describe their recorded configurations and code snapshots;
 use the [current README](../README.md) for installation and current defaults.
 They do not establish design quality or scientific equivalence.
 
+![Historical model speed map](assets/speed-map.png)
+
+The map is generated directly from the prediction and PD-L1 search tables below.
+Shading compares each model with the fastest entry in the same column. The
+latest serial multi-target worker startup costs are outside these measurements.
+[Vector version](assets/speed-map.svg); renderer: `tools/render_speed_map.py`.
+
+Archived SAM timings for ESMFold2 variants precede the current protein-only
+input gate. Those rows are retained as historical records; the current CLI
+refuses non-protein ESMFold2 targets. Those archived rows do not qualify
+ligand-conditioned ESMFold2 execution and are excluded from the speed map.
+
 
 Every number below was measured on one A100 80GB PCIe (driver 555.52.04, CUDA
 12.8), with a single job on the card at a time. These are execution timings on
@@ -68,9 +80,9 @@ is excluded because it carries gradient-worker start-up.
 | `esmfold2` | 2050 | 257.5 | 1276 | 163.3 |
 | `intellifold2` | 2282 | 321.7 | 1361 | 184.3 |
 
-A step is cheaper against SAM than against PD-L1 even though the binder is
-longer, because SAM carries no MSA. Alignment depth, not token count, dominates
-per-step cost at these sizes.
+Recorded SAM steps were cheaper than PD-L1 steps despite the longer binder.
+SAM has no MSA, but target modality also differs; these measurements do not
+isolate the causal contribution of alignment depth.
 
 ESMFold2 re-featurizes once per step whose hard sequence changed, 107 and 110
 times in the PD-L1 runs; its per-step time includes that cost.
@@ -114,8 +126,8 @@ for the folds that carry ESMFold2-style re-featurization and those that do not:
 | `opendde` | 1.189 | 1.188 | +0.1% |
 | `intellifold2` | 1.289 | 1.289 | +0.0% |
 
-Every model lands within 0.2 percent, on both groups of folds. Cyclic
-conditioning is free at this size. Reusing a repeated sequence records a zero
+Every model lands within 0.2 percent, on both groups of folds. These runs
+show no resolved extra cost for cyclic conditioning at this size. Reusing a repeated sequence records a zero
 fold time rather than a short one, and those are excluded above; a median taken
 over the raw list mixes them with the re-featurization folds and reads as a
 difference that is not there.
@@ -170,9 +182,9 @@ cross-validation on either side. Two binder lengths.
 
 Per cycle, 63x at 20 residues and 165x at 120; end to end, 52x and 123x. The gap
 widens with length because ProteinHunter's cycle grows about 2.8x between the two
-while this project's grows about 1.1x. Both sides reach the same ipTM at both
-lengths, so the speed is not bought with design quality; the sequences differ,
-and nothing here says either is the better binder.
+while this project's grows about 1.1x. Both sides reach the same best ipTM at both
+lengths in these runs. This predicted confidence does not establish comparable
+design quality or binding, and the sequences differ.
 
 The cycle is the unit that compares cleanly: both run one MPNN call per cycle
 asking for two sequences, then fold each, so each side does 16 holo folds. MPNN
@@ -202,8 +214,8 @@ folds at its own measured fold cost adds roughly 11 s to a 21.7 s run, which
 leaves the comparison in the same order of magnitude but makes the 120-residue
 ratios an upper bound rather than a matched measurement.
 
-One run per side per length, one target, one backend. The ratios are large enough
-that run-to-run variation does not threaten them, but this is not a sweep.
+One run per side per length, one target, one backend. Run-to-run variance was
+not measured; these observations do not establish a general speedup.
 
 ## Cycling against the JAX ESMFold2 reference
 
@@ -237,10 +249,11 @@ the time appears to go into first-use kernel compilation rather than tuning.
 That makes the start-up number specific to this environment; a different
 jaxlib/tokamax pairing could move it either way.
 
-The warm-fold ratio is the part that generalizes. A longer campaign amortizes
-start-up, so the whole-run figures here, 4.9x on PD-L1 and 8.1x on SAM, narrow
-toward 1.07x and 1.5x as designs and cycles increase. Neither number alone
-describes both regimes.
+The warm-fold ratios describe steady state in this environment; their
+generalization needs more inputs and repeats. Longer campaigns amortize startup,
+so the whole-run ratios would be expected to narrow toward the measured warm
+ratios if steady-state costs remain unchanged. Neither regime alone describes
+both startup and long campaigns; the archived SAM caveat above still applies.
 
 In the measured revision, the reference auto-enabled `alanine_bias` for a
 protein-free ligand target and the native path did not. The current CLI enables
