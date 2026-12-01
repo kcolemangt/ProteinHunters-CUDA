@@ -341,6 +341,7 @@ class NativeSession:
         update="exponential",
         schedule="geometric",
         soft_input=None,
+        structural_template=None,
     ):
         if any(type(v) is not int for v in (seed, recycles, steps, samples)):
             raise ValueError("Prediction budgets and seed must be integers")
@@ -358,6 +359,8 @@ class NativeSession:
         document = json.loads(raw)
         if not isinstance(document, dict) or not document.get("sequences"):
             raise ValueError("Expected an AF3 job with sequences")
+        if self.is_ef2 and structural_template is not None:
+            raise ValueError("ESMFold2 does not support structural templates")
         alignments = ef2_alignments(document) if self.is_ef2 else []
         soft_text = None
         if soft_input is not None:
@@ -377,6 +380,16 @@ class NativeSession:
         output.mkdir(parents=True, exist_ok=False)
         source = output / "prediction_input.json"
         source.write_bytes(raw)
+        template_arguments, template_metadata = [], None
+        if structural_template is not None:
+            from proteinhunters.template_conditioning import prepare_structural_template
+
+            template_arguments, template_metadata = prepare_structural_template(
+                document, structural_template, output
+            )
+            (output / "structural-template-source.cif").write_text(
+                structural_template["mmcif"]
+            )
         try:
             self.start()
         except BaseException as error:
@@ -411,6 +424,7 @@ class NativeSession:
             if self.is_ef2
             else [f"--recycles={recycles}", f"--samples={samples}"]
         )
+        command += template_arguments
         alignment_hashes = []
         if alignments:
             paths = []
@@ -439,6 +453,8 @@ class NativeSession:
             schedule=schedule,
             soft_input_sha256=soft_hash,
         )
+        if template_metadata is not None:
+            record["structural_template"] = template_metadata
         if self.is_ef2:
             record["alignment_sha256"] = alignment_hashes
         status = output / "native.json"
