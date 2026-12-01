@@ -177,3 +177,23 @@ def test_export_preserves_antibody_policy_without_external_parent_path(tmp_path)
     )
     prepared, _ = predict.prepare_antibody_validation(saved, exported, options())
     assert prepared["sequences"][0]["protein"]["templates"]
+
+
+def test_cached_framework_mapping_must_match_its_provenance():
+    job, config = fixture()
+    entry = job["sequences"][0]["protein"]["templates"][0]
+    seen = {}
+    for index, position in enumerate(entry["queryIndices"]):
+        letter = job["sequences"][0]["protein"]["sequence"][position]
+        if letter in seen:
+            first = seen[letter]
+            entry["templateIndices"][first], entry["templateIndices"][index] = (
+                entry["templateIndices"][index],
+                entry["templateIndices"][first],
+            )
+            break
+        seen[letter] = index
+    else:
+        raise AssertionError("Fixture needs two identical framework residues")
+    with pytest.raises(ValueError, match="residue mapping differs from its provenance"):
+        predict.prepare_antibody_validation(job, config, options())

@@ -42,11 +42,16 @@ def main():
             worker = None
             try:
                 for case in cases:
-                    for mode in (
+                    modes = (
                         "target_msa",
                         "fixed_complex_single",
                         "displaced_complex_single",
-                    ):
+                    ) + (
+                        ("framework_template_msa",)
+                        if case["category"] == "antibody"
+                        else ()
+                    )
+                    for mode in modes:
                         result_path = directory / f"{case['name']}-{mode}.json"
                         if result_path.exists():
                             continue
@@ -73,9 +78,9 @@ def main():
                                 worker,
                                 current,
                                 case["sequence"],
-                                "target_msa"
-                                if mode == "target_msa"
-                                else "fixed_complex_single",
+                                "fixed_complex_single"
+                                if mode == "displaced_complex_single"
+                                else mode,
                                 directory / f"{case['name']}-{mode}",
                             )
                             result["metrics"]["pose_rmsd_to_original_reference"] = (

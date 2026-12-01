@@ -261,3 +261,50 @@ def test_the_same_job_without_a_template_passes_the_chain_checks(tmp_path):
             seed=7,
             model="boltz2",
         )
+
+
+def _complex_target_file(tmp_path, target_id="B"):
+    import gemmi
+
+    binder = gemmi.read_pdb_string(_pdb(6))
+    target = gemmi.read_structure(str(TARGET_CIF))
+    target[0]["B"].name = target_id
+    structure = gemmi.Structure()
+    model = gemmi.Model("1")
+    model.add_chain(binder[0]["A"].clone())
+    model.add_chain(target[0][target_id].clone())
+    structure.add_model(model)
+    path = tmp_path / "complex.pdb"
+    structure.write_pdb(str(path))
+    return path
+
+
+def test_target_template_from_complex_contains_only_the_selected_target(tmp_path):
+    import gemmi
+
+    from proteinhunters.workflows.generate import with_target_template
+
+    # The native entity-template reader uses the first source chain. Keeping A
+    # ahead of B would silently condition the target on the binder's geometry.
+    source = _complex_target_file(tmp_path)
+    job = _target_job()
+    result = with_target_template(job, source)
+    entry = _target_chain(result, "B")["templates"][0]
+    selected = gemmi.make_structure_from_block(
+        gemmi.cif.read_string(entry["mmcif"]).sole_block()
+    )
+    assert [c.name for c in selected[0]] == ["B"]
+    assert gemmi.one_letter_code([r.name for r in selected[0]["B"]]) == "GGGGGGGG"
+    assert [r["CA"][0].pos.x for r in selected[0]["B"]] == pytest.approx(
+        [3.8 * i for i in range(1, 9)]
+    )
+    assert job == _target_job()
+
+
+def test_missing_target_in_multichain_template_is_not_guessed(tmp_path):
+    from proteinhunters.workflows.generate import with_target_template
+
+    with pytest.raises(ValueError, match="absent from the multichain template"):
+        with_target_template(
+            _target_job(), _complex_target_file(tmp_path, target_id="C")
+        )

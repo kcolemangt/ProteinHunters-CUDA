@@ -343,6 +343,11 @@ The second command needs an accepted export from the generation run. If
 `summary.json` reports `accepted: 0`, there is no candidate in `exports/` to
 validate. A completed campaign may accept zero designs.
 
+The [target/complex-template benchmark](docs/complex-template-conditioning.md)
+compares target MSAs, target-only templates and full complex priors separately
+during generation and refolding. Full-complex refolding is an experimental
+consistency check; the antibody AF3 default remains a masked framework template.
+
 ## Output structure
 
 ```text

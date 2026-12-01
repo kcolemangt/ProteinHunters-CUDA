@@ -494,14 +494,34 @@ def with_target_template(job, cif_path, chain=None):
     ]
     for entity in out_targets:
         protein = entity["protein"]
+        if protein["id"] not in available and len(available) != 1:
+            raise ValueError(
+                f"Target chain {protein['id']!r} is absent from the multichain template"
+            )
         name = protein["id"] if protein["id"] in available else available[0]
-        residues = len(model[name])
+        # Entity templates read the first source chain. Isolate the selected
+        # target so a complex file cannot accidentally supply its binder instead.
+        selected = gemmi.Structure()
+        selected.name = "target_template"
+        selected_model = gemmi.Model("1")
+        selected_chain = gemmi.Chain(name)
+        for residue in model[name]:
+            if not gemmi.find_tabulated_residue(residue.name).is_amino_acid():
+                continue
+            copied = residue.clone()
+            copied.seqid = gemmi.SeqId(len(selected_chain) + 1, " ")
+            copied.label_seq = len(selected_chain) + 1
+            selected_chain.add_residue(copied)
+        selected_model.add_chain(selected_chain)
+        selected.add_model(selected_model)
+        selected.setup_entities()
+        residues = len(selected_chain)
         if not residues:
             raise ValueError(f"{cif_path} chain {name} holds no residues")
         span = min(residues, len(protein["sequence"]))
         protein["templates"] = [
             {
-                "mmcif": structure.make_mmcif_document().as_string(),
+                "mmcif": selected.make_mmcif_document().as_string(),
                 "queryIndices": list(range(span)),
                 "templateIndices": list(range(span)),
             }
@@ -1561,7 +1581,7 @@ def build_parser():
         action="store_true",
         help="feed each cycle's selected structure back as a template for "
         "the binder chain in the next cycle's folds. A search aid "
-        "only: the independent assessor always folds blind.",
+        "only; assessor conditioning is configured separately.",
     )
     design.add_argument(
         "--binder-rg-threshold",

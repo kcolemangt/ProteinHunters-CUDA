@@ -214,6 +214,12 @@ def prepare_antibody_validation(job, config, args, *, template_free=False):
             != source["masked_mmcif_sha256"]
         ):
             raise ValueError("Saved framework template differs from its provenance")
+        if entries[0]["queryIndices"] != source.get("query_indices") or entries[0][
+            "templateIndices"
+        ] != list(range(len(entries[0]["queryIndices"]))):
+            raise ValueError(
+                "Saved framework residue mapping differs from its provenance"
+            )
         entry = mask_template_entry(entries[0], protein["sequence"], cdrs)
     protein["templates"] = [entry]
     return result, {

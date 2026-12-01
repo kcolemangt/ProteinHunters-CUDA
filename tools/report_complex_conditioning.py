@@ -4,8 +4,10 @@ import argparse
 import hashlib
 import json
 from collections import defaultdict
+from itertools import product
 from pathlib import Path
 
+import gemmi
 import numpy as np
 
 from proteinhunters.framework_template import FRAMEWORK_TEMPLATE_MODELS
@@ -48,12 +50,54 @@ def paired_delta(baseline, alternative, *, clustered=False):
     values = np.asarray([np.mean(v) for v in clusters.values()])
     rng = np.random.default_rng(111)
     draws = values[rng.integers(0, len(values), size=(10000, len(values)))].mean(axis=1)
+    exact = len(values) <= 16
+    signs = (
+        np.asarray(list(product((-1, 1), repeat=len(values))))
+        if exact
+        else rng.choice((-1, 1), size=(10000, len(values)))
+    )
+    null = signs @ values / len(values)
+    extreme = int(np.sum(np.abs(null) >= abs(values.mean()) - 1e-12))
+    probability = extreme / len(null) if exact else (extreme + 1) / (len(null) + 1)
     return {
         "pairs": len(shared),
         "resampling_units": len(values),
         "iptm_delta": float(values.mean()),
         "bootstrap_95_ci": np.quantile(draws, [0.025, 0.975]).tolist(),
+        "paired_sign_flip_p": probability,
+        "sign_flip_method": "exact two-sided"
+        if exact
+        else "10000 Monte Carlo sign flips, plus-one correction",
     }
+
+
+def adjust_comparisons(rows):
+    """Holm correction over all reported contrasts/models within each class."""
+    for category in ("protein", "antibody"):
+        comparisons = []
+        for row in rows:
+            if row["category"] != category:
+                continue
+            comparisons.extend(
+                v for v in row["paired_against_target_msa"].values() if v
+            )
+            comparisons.extend(
+                row[key]
+                for key in ("complex_vs_framework", "complex_vs_all_single")
+                if row.get(key)
+            )
+        comparisons.sort(key=lambda v: v["paired_sign_flip_p"])
+        previous = 0
+        for i, comparison in enumerate(comparisons):
+            previous = max(
+                previous,
+                min(
+                    1,
+                    comparison["paired_sign_flip_p"] * (len(comparisons) - i),
+                ),
+            )
+            comparison["holm_adjusted_p"] = previous
+            comparison["holm_family_comparisons"] = len(comparisons)
 
 
 def verify_fold(row):
@@ -79,7 +123,45 @@ def verify_fold(row):
     return {k: native[k] for k in ("model", "binary_sha256", "weights_sha256")}
 
 
-def collect(base, fixtures, partial=False):
+def experimental_pose_rmsd(path, reference):
+    structure = gemmi.read_structure(str(path))
+    coordinates = {}
+    for name, key in [("A", "binder"), ("B", "target")]:
+        if (
+            gemmi.one_letter_code([r.name for r in structure[0][name]])
+            != reference[key + "_sequence"]
+        ):
+            raise ValueError(
+                "Experimental pose accuracy requires the unchanged parent sequence"
+            )
+        coordinates[key] = np.asarray(
+            [
+                [a.pos.x, a.pos.y, a.pos.z]
+                for r in structure[0][name]
+                for a in r
+                if a.name == "CA"
+            ]
+        )
+        if len(coordinates[key]) != len(reference[key + "_sequence"]):
+            raise ValueError(
+                "Experimental pose mapping differs from the predicted query"
+            )
+    target = coordinates["target"][reference["target_indices"]]
+    truth = np.asarray(reference["target_ca"])
+    u, _, vt = np.linalg.svd((target - target.mean(0)).T @ (truth - truth.mean(0)))
+    correction = np.eye(3)
+    correction[-1, -1] = np.linalg.det(u @ vt)
+    rotation = u @ correction @ vt
+    binder = coordinates["binder"][reference["binder_indices"]]
+    aligned = (binder - target.mean(0)) @ rotation + truth.mean(0)
+    return float(
+        np.sqrt(
+            np.mean(np.sum((aligned - np.asarray(reference["binder_ca"])) ** 2, axis=1))
+        )
+    )
+
+
+def collect(base, fixtures, partial=False, audit_path=None):
     cases = {c["name"]: c for c in fixtures["cases"]}
     expected_generation = sum(
         sum(
@@ -113,7 +195,9 @@ def collect(base, fixtures, partial=False):
         )
         for m in MODELS
     )
-    expected_controls = len(FRAMEWORK_TEMPLATE_MODELS) * len(cases) * 3
+    expected_controls = len(FRAMEWORK_TEMPLATE_MODELS) * sum(
+        4 if c["category"] == "antibody" else 3 for c in cases.values()
+    )
     observed = {
         "generation": len(generation),
         "common_assessment": len(common),
@@ -135,17 +219,34 @@ def collect(base, fixtures, partial=False):
             ("pose_controls", controls),
         ]
     }
-    complete = observed == expected and not any(failures.values())
+    workers = [read(p) for p in sorted(base.glob("*-gpu*.json"))]
+    execution_source = (
+        read(base / "execution-source.json")
+        if (base / "execution-source.json").exists()
+        else None
+    )
+    workers_complete = {"generation", "common-assessment", "validation"} <= {
+        w["stage"] for w in workers
+    } and all(w.get("finished") and w.get("source_unchanged") for w in workers)
+    if execution_source and any(
+        w["source_sha256"] != execution_source["inference_source_sha256"]
+        for w in workers
+    ):
+        raise ValueError(
+            "GPU worker inference source differs from the retained source identity"
+        )
+    complete = observed == expected and not any(failures.values()) and workers_complete
     if not partial and not complete:
         raise ValueError(
             f"Incomplete experiment: {observed}, expected {expected}; failures {[len(v) for v in failures.values()]}"
         )
     identities = defaultdict(set)
-    for row in common + validation:
+    for common_condition, row in [(True, r) for r in common] + [
+        (False, r) for r in validation
+    ]:
         if row.get("complete"):
             source = row["source"]
             case = cases[source["case"]]
-            common_condition = row in common
             condition = "target_msa" if common_condition else row["condition"]
             expected_input = conditioned_job(case, condition, source["sequence"])
             if case["category"] == "antibody" and (
@@ -266,6 +367,8 @@ def collect(base, fixtures, partial=False):
                     else None,
                 }
             )
+    adjust_comparisons(design_rows)
+    adjust_comparisons(validator_rows)
     compact = []
     for stage, rows in [("common_assessment", common), ("validation", validation)]:
         for row in rows:
@@ -286,11 +389,30 @@ def collect(base, fixtures, partial=False):
                         "metrics": row["metrics"],
                     }
                 )
-    audit = read(base / "feature-audit-reproduced/report.json")
+    reference_path = base / "experimental-pose-references.json"
+    experimental = read(reference_path) if reference_path.exists() else {}
+    for row in controls:
+        if row.get("complete") and row["case"] in experimental:
+            reference = experimental[row["case"]]
+            if cases[row["case"]]["sequence"] != reference["binder_sequence"]:
+                raise ValueError(
+                    "Experimental accuracy applies only to unchanged parent sequences"
+                )
+            row["metrics"]["experimental_binder_pose_ca_rmsd"] = experimental_pose_rmsd(
+                row["structure"], reference
+            )
+    audit = read(audit_path or base / "feature-audit/report.json")
     if not audit["all_complete"]:
         raise ValueError("Cross-chain geometry audit did not pass")
     return {
         "execution_complete": complete,
+        "execution_source": execution_source,
+        "frozen_inputs_sha256": hashlib.sha256(
+            (base / "frozen-fixtures.json.gz").read_bytes()
+        ).hexdigest()
+        if (base / "frozen-fixtures.json.gz").exists()
+        else None,
+        "execution_workers": workers,
         "scope": fixtures["scope"],
         "artifact_directory": str(base),
         "expected": expected,
@@ -299,6 +421,7 @@ def collect(base, fixtures, partial=False):
         "shared_validation_panel_size": panel_size,
         "generation_candidates_per_campaign": 8,
         "generation_seeds": list(SEEDS),
+        "generation_fold_seed": 1,
         "validation_seed": 111,
         "model_identities": {
             m: [list(i) for i in ids] for m, ids in identities.items()
@@ -307,6 +430,7 @@ def collect(base, fixtures, partial=False):
         "design_comparison": design_rows,
         "validation_comparison": validator_rows,
         "pose_controls": controls,
+        "experimental_pose_references": experimental,
         "generation_runs": generation,
         "assessed_runs": compact,
         "limitations": [
@@ -314,7 +438,7 @@ def collect(base, fixtures, partial=False):
             "Only AF3 provides the common assessor for all designer outputs; AF3-designed rows are same-model reassessment.",
             "All validators share Boltz2-selected winners; this is not the full designer-by-validator Cartesian product.",
             "Target-template and complex-template single-sequence recipes remove target MSA as well; all-single validation controls isolate the added template from MSA removal.",
-            "Reference complexes are predicted priors, not experimental complex truth. Pose RMSD is agreement with the prior, not binding accuracy.",
+            "Reference complexes are predicted priors. Pose RMSD is agreement with the prior; experimental pose accuracy is measured separately only for unchanged 1RI8 and 5JYL parent controls.",
             "A template built from the candidate design can favor its own pose; confidence increases alone cannot establish a better validator.",
             "ESMFold2 variants support MSA/single-sequence arms but not structural templates.",
             "Four design cycles, two MPNN samples per cycle; hypotheses require a broader benchmark and experimental testing.",
@@ -372,14 +496,20 @@ def markdown(report):
         "",
         "A 50 Å target translation changes the prior pose without changing either chain fold. References are predicted; this control tests sensitivity and possible confidence inflation.",
         "",
-        "| Model | Context | Input | ipTM | Binder pose RMSD to original prior, Å |",
-        "|---|---|---|---:|---:|",
+        "| Model | Context | Input | ipTM | Binder pose RMSD to original prior, Å | Experimental binder pose RMSD, Å |",
+        "|---|---|---|---:|---:|---:|",
     ]
     for row in report["pose_controls"]:
         if row.get("complete"):
             metrics = row["metrics"]
             lines.append(
-                f"| {row['model']} | {row['case']} | {row['condition']} | {metrics['iptm']:.3f} | {metrics['pose_rmsd_to_original_reference']:.2f} |"
+                f"| {row['model']} | {row['case']} | {row['condition']} | {metrics['iptm']:.3f} | {metrics['pose_rmsd_to_original_reference']:.2f} | "
+                + (
+                    f"{metrics['experimental_binder_pose_ca_rmsd']:.2f}"
+                    if "experimental_binder_pose_ca_rmsd" in metrics
+                    else "—"
+                )
+                + " |"
             )
     return "\n".join(lines) + "\n"
 
@@ -391,10 +521,17 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--markdown", type=Path)
     parser.add_argument("--allow-partial", action="store_true")
+    parser.add_argument(
+        "--feature-audit",
+        type=Path,
+        help="Completed feature-audit report; defaults to artifacts/feature-audit/report.json",
+    )
     args = parser.parse_args()
     if args.output.exists() or (args.markdown and args.markdown.exists()):
         parser.error("Refusing to overwrite a report")
-    report = collect(args.artifacts, read(args.fixtures), args.allow_partial)
+    report = collect(
+        args.artifacts, read(args.fixtures), args.allow_partial, args.feature_audit
+    )
     save(args.output, report)
     if args.markdown:
         args.markdown.write_text(markdown(report))
