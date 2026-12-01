@@ -17,7 +17,9 @@ import numpy as np
 
 from proteinhunters import design_scores
 from proteinhunters.constraints import Requirements
+from proteinhunters.framework_template import framework_template, mask_template_entry
 from proteinhunters.gradients import CYCLIC_RELPOS_FEATURE
+from proteinhunters.initialization import cdr_positions
 from proteinhunters.job_spec import binder_strands
 from proteinhunters.layout import apply_defaults, unresolved_message
 from proteinhunters.metrics import (
@@ -140,6 +142,91 @@ def check_design(design, model, role):
     return job, config, sequence, target_hash, validation
 
 
+def prepare_antibody_validation(job, config, args, *, template_free=False):
+    """Apply the antibody AF3 policy without changing target evidence or sequence."""
+    metadata = config.get("antibody") or {}
+    binder_type = (
+        args.binder_type
+        or config.get("binder_type")
+        or config.get("recipe", {}).get("binder_type")
+    )
+    antibody = binder_type == "antibody" or bool(metadata)
+    requested = (
+        args.framework_template
+        or args.no_framework_template
+        or args.cdr_positions
+        or args.framework_template_chain
+        or args.framework_template_positions
+        or args.template_free_check
+    )
+    if not antibody or args.model != "alphafold3":
+        if requested:
+            raise ValueError(
+                "Antibody template validation options require an antibody and --model alphafold3"
+            )
+        return job, {}
+    if "protein" not in job["sequences"][0]:
+        raise ValueError("Antibody validation requires protein binder chain A")
+    result = copy.deepcopy(job)
+    protein = result["sequences"][0]["protein"]
+    protein["unpairedMsa"] = ""
+    protein["pairedMsa"] = ""
+    info = {"antibody_msa": "single_sequence", "template_free_secondary": template_free}
+    if args.no_framework_template or template_free:
+        protein["templates"] = []
+        return result, {**info, "antibody_conditioning": "single_sequence_only"}
+    specification = (
+        args.cdr_positions
+        or metadata.get("cdr_positions")
+        or config.get("cdr_positions")
+    )
+    if not specification:
+        raise ValueError(
+            "Antibody AF3 validation needs saved CDR positions or --cdr-positions"
+        )
+    cdrs = cdr_positions(specification, len(protein["sequence"]))
+    if args.framework_template:
+        entry, source = framework_template(
+            args.framework_template,
+            protein["sequence"],
+            cdrs,
+            chain=args.framework_template_chain,
+            positions=(
+                cdr_positions(
+                    args.framework_template_positions, len(protein["sequence"])
+                )
+                if args.framework_template_positions
+                else None
+            ),
+        )
+    else:
+        source = metadata.get("framework_template_info") or config.get(
+            "framework_template_info"
+        )
+        entries = protein.get("templates") or []
+        if not source or len(entries) != 1:
+            raise ValueError(
+                "Antibody AF3 validation requires a known framework template. "
+                "Supply --framework-template parent.pdb, or explicitly use --no-framework-template."
+            )
+        if (
+            hashlib.sha256(entries[0]["mmcif"].encode()).hexdigest()
+            != source["masked_mmcif_sha256"]
+        ):
+            raise ValueError("Saved framework template differs from its provenance")
+        entry = mask_template_entry(entries[0], protein["sequence"], cdrs)
+    protein["templates"] = [entry]
+    return result, {
+        **info,
+        "antibody_conditioning": "single_sequence_framework_template",
+        "framework_template": source,
+        "validation_template_sha256": hashlib.sha256(
+            entry["mmcif"].encode()
+        ).hexdigest(),
+        "cdr_positions": specification,
+    }
+
+
 def publish_fold(result, output, name, *, retention="standard"):
     source = result["structure"]
     destination = output / f"{name}.cif"
@@ -252,6 +339,31 @@ def main(argv=None):
     parser.add_argument("--design", action="append", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--binder-type",
+        choices=("protein", "antibody", "dna", "rna"),
+        help="Override missing binder metadata in older exports",
+    )
+    parser.add_argument(
+        "--framework-template",
+        type=Path,
+        help="Parent framework for antibody AF3 validation; saved framework is reused by default, CDR atoms are excluded",
+    )
+    parser.add_argument("--framework-template-chain")
+    parser.add_argument("--framework-template-positions")
+    parser.add_argument(
+        "--cdr-positions", help="1-based CDR ranges, overriding saved antibody metadata"
+    )
+    parser.add_argument(
+        "--no-framework-template",
+        action="store_true",
+        help="Explicit antibody AF3 single-sequence-only validation",
+    )
+    parser.add_argument(
+        "--template-free-check",
+        action="store_true",
+        help="Also refold each antibody finalist without its framework template, using the same AF3 worker and seed",
+    )
+    parser.add_argument(
         "--retention",
         choices=("standard", "debug"),
         default="standard",
@@ -273,6 +385,16 @@ def main(argv=None):
         "--weights-root", default=os.environ.get("PROTEINHUNTERS_CUDA_WEIGHTS_ROOT")
     )
     args = parser.parse_args(argv)
+    if args.no_framework_template and (
+        args.framework_template or args.template_free_check
+    ):
+        parser.error(
+            "--no-framework-template conflicts with --framework-template and --template-free-check"
+        )
+    if (
+        args.framework_template_chain or args.framework_template_positions
+    ) and not args.framework_template:
+        parser.error("Framework template selections require --framework-template")
     apply_defaults(args)
     unset = [name for name in ("binary", "weights_root") if not getattr(args, name)]
     if unset:
@@ -306,13 +428,28 @@ def main(argv=None):
             args.binary, args.weights_root, args.model, exact=args.exact
         ) as worker:
             setup = time.perf_counter() - started
-            for i, design in enumerate(args.design):
+            tasks = [
+                (i, design, secondary)
+                for i, design in enumerate(args.design)
+                for secondary in (
+                    [False, True] if args.template_free_check else [False]
+                )
+            ]
+            for i, design, secondary in tasks:
                 output = args.output / f"design-{i:03d}"
-                output.mkdir()
+                if secondary:
+                    output = output / "template-free"
+                output.mkdir(parents=True, exist_ok=True)
                 try:
                     job, config, sequence, target_hash, validation = check_design(
                         design, args.model, args.role
                     )
+                    job, conditioning = prepare_antibody_validation(
+                        job, config, args, template_free=secondary
+                    )
+                    validation.update(conditioning)
+                    write(output / "validation_input.json", job)
+                    write(output / "validation_conditioning.json", conditioning)
                     context_scores = None
                     if config.get("design_spec"):
                         spec = config["design_spec"]
@@ -345,7 +482,7 @@ def main(argv=None):
                         )
                     else:
                         holo = worker.predict(
-                            design / "prediction_input.json",
+                            json.dumps(job, allow_nan=False).encode(),
                             output / "native-holo",
                             seed=args.seed,
                             recycles=recycles,
@@ -450,6 +587,7 @@ def main(argv=None):
                             "source": str(design),
                             "complete": True,
                             "metrics": str(output / "metrics.json"),
+                            "template_free_secondary": secondary,
                         }
                     )
                 except Exception:  # noqa: BLE001 -- Preserve every per-design failure in the denominator.
@@ -457,6 +595,7 @@ def main(argv=None):
                         "source": str(design),
                         "complete": False,
                         "error": traceback.format_exc(),
+                        "template_free_secondary": secondary,
                     }
                     write(output / "failure.json", failure)
                     rows.append(failure)
@@ -465,9 +604,9 @@ def main(argv=None):
         write(args.output / "failure.json", {"error": traceback.format_exc()})
         raise
     finally:
-        complete = len(rows) == len(args.design) and all(
-            row["complete"] for row in rows
-        )
+        complete = len(rows) == len(args.design) * (
+            2 if args.template_free_check else 1
+        ) and all(row["complete"] for row in rows)
         write(
             args.output / "summary.json",
             {

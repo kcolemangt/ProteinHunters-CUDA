@@ -326,6 +326,19 @@ CUDA_VISIBLE_DEVICES="$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)"
   --model alphafold3 --role independent --output runs/independent_af3
 ```
 
+For **antibody exports validated with AF3**, the default is single-sequence
+antibody input plus the saved CDR-masked framework template. Antigen MSAs and
+other target evidence stay unchanged. New exports retain the antibody type,
+CDR ranges and framework provenance. Older exports need `--binder-type antibody`,
+`--cdr-positions` and `--framework-template parent.pdb` when that metadata is absent.
+A missing framework fails explicitly; `--no-framework-template` opts out.
+
+For antibody finalists, add `--template-free-check` to retain a second apo/bound
+prediction under `design-000/template-free/`, with the same sequence and seed.
+The primary and secondary conditions have separate metrics and conditioning
+records. Confidence alone does not establish CDR or docking accuracy. See the
+[matched validation results](docs/antibody-template-choices.md).
+
 The second command needs an accepted export from the generation run. If
 `summary.json` reports `accepted: 0`, there is no candidate in `exports/` to
 validate. A completed campaign may accept zero designs.

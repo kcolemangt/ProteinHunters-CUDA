@@ -13,6 +13,67 @@ from proteinhunters.model_catalog import COMPANIONS, MODELS
 FRAMEWORK_TEMPLATE_MODELS = frozenset(MODELS) - COMPANIONS.keys()
 
 
+def mask_template_entry(entry, sequence, cdrs):
+    """Rebuild a saved sparse template, retaining only mapped framework atoms.
+
+    Use its explicit residue mapping rather than realigning a compact scaffold
+    against newly designed loops. Unmapped residues and source metadata are never
+    copied into the validator input.
+    """
+    query = entry["queryIndices"]
+    reference = entry["templateIndices"]
+    if (
+        len(query) != len(reference)
+        or len(set(query)) != len(query)
+        or len(set(reference)) != len(reference)
+        or any(type(i) is not int or not 0 <= i < len(sequence) for i in query)
+    ):
+        raise ValueError("Invalid framework template residue mapping")
+    structure = gemmi.make_structure_from_block(
+        gemmi.cif.read_string(entry["mmcif"]).sole_block()
+    )
+    if len(structure) != 1 or len(structure[0]) != 1:
+        raise ValueError("Saved framework template must contain one model and chain")
+    residues = list(structure[0][0])
+    if any(type(i) is not int or not 0 <= i < len(residues) for i in reference):
+        raise ValueError("Invalid framework template residue mapping")
+    masked = gemmi.Structure()
+    masked.name = "framework"
+    model = gemmi.Model("1")
+    chain = gemmi.Chain("A")
+    positions = []
+    for q, t in sorted(zip(query, reference)):
+        if q in cdrs:
+            continue
+        residue = residues[t]
+        if residue.name != gemmi.expand_one_letter(sequence[q], gemmi.ResidueKind.AA):
+            raise ValueError(
+                f"Template framework identity differs at query position {q + 1}"
+            )
+        if not {"N", "CA", "C"} <= {a.name for a in residue}:
+            raise ValueError("Saved framework residue lacks backbone atoms")
+        clean = residue.clone()
+        clean.seqid = gemmi.SeqId(len(positions) + 1, " ")
+        clean.label_seq = len(positions) + 1
+        for atom in clean:
+            if not all(math.isfinite(v) for v in (atom.pos.x, atom.pos.y, atom.pos.z)):
+                raise ValueError("Framework template contains nonfinite coordinates")
+        chain.add_residue(clean)
+        positions.append(q)
+    if len(positions) < 3:
+        raise ValueError(
+            "Framework template needs at least three aligned framework residues"
+        )
+    model.add_chain(chain)
+    masked.add_model(model)
+    masked.setup_entities()
+    return {
+        "mmcif": masked.make_mmcif_document().as_string(),
+        "queryIndices": positions,
+        "templateIndices": list(range(len(positions))),
+    }
+
+
 def framework_template(path, sequence, cdrs, *, chain=None, positions=None):
     """Build one chain-A template, aligning the parent before removing its CDRs.
 

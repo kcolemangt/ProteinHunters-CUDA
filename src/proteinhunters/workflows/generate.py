@@ -155,7 +155,9 @@ def binder_entity(job):
     return entry[kind], kind
 
 
-def export_designs(output, template, accepted, target_hash, model, *, design_spec=None):
+def export_designs(
+    output, template, accepted, target_hash, model, *, design_spec=None, antibody=None
+):
     """One directory per accepted design, in the shape workflows.predict reads.
 
     predict.check_design wants prediction_input.json, generated.fasta and a
@@ -183,6 +185,11 @@ def export_designs(output, template, accepted, target_hash, model, *, design_spe
                 ),
                 "selected_by_public_threshold": True,
                 **({"design_spec": design_spec} if design_spec else {}),
+                **(
+                    {"binder_type": "antibody", "antibody": antibody}
+                    if antibody
+                    else {}
+                ),
             },
         )
         exported.append(str(design))
@@ -2048,6 +2055,18 @@ def main(argv=None):
                     target_hash,
                     args.model,
                     **({"design_spec": args.design_spec} if args.design_spec else {}),
+                    **(
+                        {
+                            "antibody": {
+                                "cdr_positions": args.cdr_positions,
+                                "framework_template_info": getattr(
+                                    args, "framework_template_info", None
+                                ),
+                            }
+                        }
+                        if args.binder_type == "antibody"
+                        else {}
+                    ),
                 )
             except Exception as error:
                 export_error = error

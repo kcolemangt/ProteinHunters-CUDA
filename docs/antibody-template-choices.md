@@ -151,3 +151,30 @@ python -m tools.report_antibody_template_choices \
 Workers share per-case locks and skip completed cases. The collector refuses
 missing cases unless partial output is explicitly requested. A completed output
 directory can be revisited without restarting GPU prediction.
+
+## Antibody AF3 validation default
+
+`proteinhunters-predict --model alphafold3` now uses the saved masked framework
+for antibody exports and clears antibody paired/unpaired MSAs. Target evidence
+is preserved. Protein and other-model prediction policies are unchanged.
+
+```sh
+proteinhunters-predict --design runs/antibody/exports/design-000 \
+  --model alphafold3 --role independent --template-free-check \
+  --output runs/antibody-af3-validation
+```
+
+Use `--role self` for AF3-designed sequences. New generation exports embed the
+antibody type, CDR positions and template provenance, so the parent file need not
+remain at its original path. A missing or altered scaffold fails explicitly.
+For older exports, supply `--binder-type antibody --cdr-positions RANGES
+--framework-template parent.pdb` (and the template chain/positions when needed).
+The explicit `--no-framework-template` mode removes all antibody templates and
+MSAs. `--template-free-check` runs both modes in one resident AF3 session and
+retains separate metrics under `design-000/` and `design-000/template-free/`.
+Each directory records the exact `validation_input.json` and conditioning policy.
+The overall command fails if either requested check fails.
+
+A production-path GPU smoke test on a Boltz2-designed 1RI8 sequence completed all
+four folds (primary/secondary, apo/bound). Primary structures matched the prior
+study byte-for-byte at seed 111, three recycles and 200 diffusion steps.
