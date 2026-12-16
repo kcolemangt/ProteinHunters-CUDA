@@ -2015,7 +2015,7 @@ wheels = [
 ]
 
 [[package]]
-name = "proteinhunters-universe"
+name = "proteinhunters-cuda"
 version = "0.1.0a1"
 source = { editable = "." }
 dependencies = [

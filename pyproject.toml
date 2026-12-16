@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "proteinhunters-universe"
+name = "proteinhunters-cuda"
 version = "0.1.0a1"
-description = "ProteinHunters Universe: experimental CUDA-native protein design workflows"
+description = "ProteinHunters-CUDA: experimental CUDA-native protein design workflows"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.26,<3", "gemmi>=0.7,<1"]
@@ -18,8 +18,8 @@ proteinhunters-predict = "proteinhunters.workflows.predict:main"
 proteinhunters-doctor = "proteinhunters.doctor:main"
 
 [project.urls]
-Repository = "https://github.com/yehlincho/ProteinHunters-Universe"
-Issues = "https://github.com/yehlincho/ProteinHunters-Universe/issues"
+Repository = "https://github.com/yehlincho/ProteinHunters-CUDA"
+Issues = "https://github.com/yehlincho/ProteinHunters-CUDA/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10", "ruff>=0.14,<1"]

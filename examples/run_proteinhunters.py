@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""ProteinHunters Universe — one runnable example per modality.
+"""ProteinHunters-CUDA — one runnable example per modality.
 
     python examples/run_proteinhunters.py                    # list the examples
     python examples/run_proteinhunters.py protein_binder     # run one

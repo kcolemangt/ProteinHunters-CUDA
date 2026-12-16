@@ -39,7 +39,7 @@ to bypass an incompatible checkpoint. The downloader refuses conflicting files.
 
 Installations from a wheel provide the Python commands. Use the source checkout
 or source archive for native setup scripts, tests, and examples.
-Set `PROTEINHUNTERS_ROOT=/path/to/ProteinHunters-Universe` to use that checkout's
+Set `PROTEINHUNTERS_ROOT=/path/to/ProteinHunters-CUDA` to use that checkout's
 binaries and environments from a wheel installation. Individual path flags and
 their environment variables retain precedence. Native MPNN discovery is relative
 to that checkout, so changing the working directory does not change the backend.

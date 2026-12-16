@@ -1,4 +1,4 @@
-# ProteinHunters Universe
+# ProteinHunters-CUDA
 
 CUDA-native structure prediction and sequence design with PercentX, Gumbel, and
 hallucination workflows, iterative MPNN redesign, and explicit quality filters.
@@ -10,7 +10,7 @@ or scientific equivalence to other implementations.
 
 Where a capability is missing or partial, that is a gap still to be closed
 rather than a decision not to support it. Problems and questions belong in
-[Issues](https://github.com/yehlincho/ProteinHunters-Universe/issues).
+[Issues](https://github.com/yehlincho/ProteinHunters-CUDA/issues).
 
 [Install](#install) · [Model support](#model-and-workflow-support) ·
 [Defaults](#common-defaults) · [Examples](#generate) ·
@@ -141,8 +141,8 @@ must provide cuBLAS and `nvtx3/nvToolsExt.h`; see
 Set `CUDA_ARCHS` to your GPU's compute capability digits, for example `80`.
 
 ```sh
-git clone https://github.com/yehlincho/ProteinHunters-Universe.git
-cd ProteinHunters-Universe
+git clone https://github.com/yehlincho/ProteinHunters-CUDA.git
+cd ProteinHunters-CUDA
 sh tools/setup.sh --skip-build      # Uses uv when available; restores native source offline
 . .venv/bin/activate
 ```
@@ -499,5 +499,5 @@ Universe has its own CLI and model catalog; the original backend scripts and
 flags do not transfer directly. See [notices](docs/notices.md) for licensing and
 the [release notes](docs/release.md) for capabilities that remain unfinished.
 
-Report problems through [GitHub Issues](https://github.com/yehlincho/ProteinHunters-Universe/issues),
+Report problems through [GitHub Issues](https://github.com/yehlincho/ProteinHunters-CUDA/issues),
 including the command, model, setup method, and relevant failure log.
