@@ -1,0 +1,40 @@
+{
+  "schema": {
+    "columns": [
+      "id",
+      "run_id",
+      "cycle",
+      "seed",
+      "mpnn_sample_idx",
+      "binder_seq",
+      "binder_length",
+      "target_seq",
+      "target_type",
+      "ligand_smiles",
+      "ligand_ccd",
+      "nucleic_seq",
+      "nucleic_type",
+      "structure_path",
+      "yaml_path",
+      "relaxed_structure_path",
+      "iptm",
+      "ipsae",
+      "ipsae_min",
+      "ipsae_max",
+      "ipsae_mean",
+      "binder_plddt",
+      "complex_plddt",
+      "apo_plddt",
+      "ptm",
+      "mpnn_temperature",
+      "mpnn_aa_bias",
+      "mpnn_model_type",
+      "alanine_count",
+      "alanine_percentage",
+      "selection_metric",
+      "ranking_score",
+      "ipae",
+      "apo_rmsd"
+    ]
+  }
+}

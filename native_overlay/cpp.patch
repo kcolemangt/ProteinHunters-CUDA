@@ -1,0 +1,241 @@
+diff --git a/featurise/af3_export.h b/featurise/af3_export.h
+index 3bb5f60..3cacd6a 100644
+--- a/featurise/af3_export.h
++++ b/featurise/af3_export.h
+@@ -1016,7 +1016,9 @@ inline Af3Export exportAf3(const Args& args) {
+       if (end->asym < (int)allChains.size()) o.atomize.push_back({end->asym, end->residue});
+   }
+   // --atomize=<position>@<chain>,...: rf3's training atomises standard residues at random (train-rf3)
+-  for (auto& spec : splitNonEmpty(args.option("atomize"), ',')) {
++  
++o.chainCyclic = request.chainCyclic;
++for (auto& spec : splitNonEmpty(args.option("atomize"), ',')) {
+     if (!D.atomizeLigandBonded) throw std::runtime_error("--atomize: " + familyName + " does not atomise a standard residue");
+     auto parts = splitOn(spec, '@');
+     o.atomize.push_back({parts.size() > 1 ? (int)jsParseFloat(parts[1]) : 0, (int)jsParseFloat(parts[0])});
+diff --git a/featurise/af3_extras.h b/featurise/af3_extras.h
+index 5d046ec..53a5a2a 100644
+--- a/featurise/af3_extras.h
++++ b/featurise/af3_extras.h
+@@ -272,7 +272,10 @@ inline void addStructural(Entries& e, const Batch& b) {
+   addGather(e, p + "tokensToKeys", s.tokensToKeys);
+   addGather(e, p + "tokenAtomsToPseudoBeta", s.tokenAtomsToPseudoBeta);
+   e.i(p + "features.residueIndex", s.residueIndex); e.i(p + "features.tokenIndex", s.tokenIndex);
+-  e.i(p + "features.asymId", s.asymId); e.i(p + "features.entityId", s.entityId); e.i(p + "features.symId", s.symId);
++  e.i(p + 
++"features.cyclicPeriod", s.cyclicPeriod);
++  e.i(p +
++"features.asymId", s.asymId); e.i(p + "features.entityId", s.entityId); e.i(p + "features.symId", s.symId);
+   e.i("structural.parent", L.parent); e.i("structural.role", L.role);
+   e.i("structural.residueAtomGather", L.residueAtomGather); e.i("structural.residueRepToken", L.residueRepToken);
+   // structuralPairFeatures(layout, batch.asymId)
+diff --git a/featurise/entries.h b/featurise/entries.h
+index 6674a29..ea32492 100644
+--- a/featurise/entries.h
++++ b/featurise/entries.h
+@@ -160,6 +160,7 @@ inline void addBatch(Entries& e, const Batch& b, bool withBondMatrix = true) {
+   addGather(e, p + "tokensToKeys", b.tokensToKeys);
+   addGather(e, p + "tokenAtomsToPseudoBeta", b.tokenAtomsToPseudoBeta);
+   e.i(p + "features.residueIndex", b.residueIndex); e.i(p + "features.tokenIndex", b.tokenIndex);
++  e.i(p + "features.cyclicPeriod", b.cyclicPeriod);
+   e.i(p + "features.asymId", b.asymId); e.i(p + "features.entityId", b.entityId); e.i(p + "features.symId", b.symId);
+   if (!b.msaSource.empty()) e.i(p + "msaSource", b.msaSource);   // (chai1: applyChaiMsa adds these last)
+   if (!b.msaPaired.empty() && !b.msaPairedBits) e.i(p + "msaPaired", b.msaPaired);   // (Boltz-2's rides in msaPacked)
+diff --git a/featurise/featurise.h b/featurise/featurise.h
+index e9fc7da..8b57416 100644
+--- a/featurise/featurise.h
++++ b/featurise/featurise.h
+@@ -76,6 +76,7 @@ struct FeaturiseOptions {
+   bool atomizedTopologyBonds = false;             // OpenBind annotated graph: both endpoints must be atomized
+   std::map<int, std::vector<int>> modelResidueNumbers;  // one-based asym ID -> model positions, including crop gaps
+   std::vector<std::string> chainKinds;
++  std::vector<int> chainCyclic;
+   std::vector<std::string> chainIds;   // rf3: each chain's id in asym order ("" or missing: named A, B, ... as atomworks names it)
+   bool symmetriseBonds = false, centreRefConformers = false, paddedAtomKeys = false, qblockAtomKeys = false;
+   bool rawLastConformer = false;
+@@ -142,6 +143,7 @@ struct Batch {
+   std::vector<int8_t> msa; std::vector<uint8_t> msaMask, deletionMatrix;
+   std::vector<int> residueIndex, tokenIndex, asymId, entityId, symId; std::vector<float> seqMask;
+   std::vector<int> outputAsymId;                  // original chains, before RF3 groups covalent components into model units
++  std::vector<int> cyclicPeriod;
+   std::vector<float> refPos, refMask, predDenseAtomMask; std::vector<int> refElement; std::vector<float> refCharge;
+   std::vector<int> refAtomNameChars, refSpaceUid, displayAtomNameChars;
+   bool hasBonds = false; std::vector<float> bondMatrix, bondOrderMatrix;
+@@ -816,7 +818,9 @@ inline Batch featuriseProtein(const std::string& sequence, const FeaturiseOption
+   b.refElement.assign(tokens * DENSE, 0); b.refCharge.assign(tokens * DENSE, 0); b.refAtomNameChars.assign(tokens * DENSE * 4, 0);
+   b.refSpaceUid.assign(tokens * DENSE, 0); b.residueIndex.assign(tokens, 0); b.tokenIndex.assign(tokens, 0);
+   b.asymId.assign(tokens, 0); b.entityId.assign(tokens, 0); b.symId.assign(tokens, 0); b.seqMask.assign(tokens, 0);
+-  std::vector<int> realAtoms, pseudoBetaSlot(tokens, -1);
++  
++b.cyclicPeriod.assign(tokens, 0);
++std::vector<int> realAtoms, pseudoBetaSlot(tokens, -1);
+   b.residueOfToken.assign(tokens, -1);
+   auto setAtom = [&](int flat, int element, double charge, double x, double y, double z) {
+     b.refMask[flat] = 1; b.refElement[flat] = element; b.refCharge[flat] = (float)charge;
+@@ -825,7 +829,14 @@ inline Batch featuriseProtein(const std::string& sequence, const FeaturiseOption
+   auto setToken = [&](int token, int aatype, int number, int asym, int entity, int sym, int residue) {
+     b.aatype[token] = aatype; b.residueIndex[token] = number; b.tokenIndex[token] = token + 1;
+     b.asymId[token] = asym; b.entityId[token] = entity; b.symId[token] = sym; b.seqMask[token] = 1;
+-    b.residueOfToken[token] = residue;
++    b.residueOfToken[token] = residue
++;
++    int chain = asym - 1;
++    b.cyclicPeriod[token] = (chain >= 0 && chain < (int)o.chainCyclic.size() && o.chainCyclic[chain]
++                             && chain < (int)chains.size())
++                              ? (int)chains[chain].size()
++                              : 0
++;
+   };
+   int token = 0, space = 0;
+   for (int residue = 0; residue < residueCount; ++residue) {
+diff --git a/featurise/job.h b/featurise/job.h
+index e10991b..a16ea4e 100644
+--- a/featurise/job.h
++++ b/featurise/job.h
+@@ -122,7 +122,10 @@ struct Entity {
+   std::string type, value;
+   // a ligand's codes the job's userCCD defines, which need not look like the dictionary's (web/job-json.js)
+   std::vector<std::string> userCodes;
+-  double copies = 1;
++  double copies = 1
++;
++  bool cyclic = false
++;
+   std::vector<Modification> modifications;
+   std::vector<std::string> ids;
+   bool hasInlineMsa = false;
+@@ -361,6 +364,7 @@ struct LigandRef {                 // expandEntities' ligandCodes entry
+ struct ChainModification { int chain; double position; std::string code; };
+ struct Expanded {
+   std::vector<std::string> chains, chainKinds;
++  std::vector<int> chainCyclic;
+   std::vector<LigandRef> ligands;
+   // every chain's id as the job names it, in asym order (the polymers, then the ligands: jobFromJson sorts them so),
+   // "" for a chain the job gives no id (a --sequence input, a count of copies) - chainIdsByAsym fills those
+@@ -414,7 +418,10 @@ inline Expanded expandEntities(const std::vector<Entity>& entities) {
+       else x.ligandIds.push_back(id);
+       if (e.type == "protein" || e.type == "dna" || e.type == "rna") {
+         for (auto& m : e.modifications) x.modifications.push_back({(int)x.chains.size(), m.position, upper(trimWs(m.code))});
+-        x.chainKinds.push_back(e.type);
++        x.chainKinds.push_back(e.type
++);
++        x.chainCyclic.push_back(e.cyclic ? 1 : 0
++);
+         if (e.templ && e.type == "protein") x.templates.push_back({(int)x.chains.size(), *e.templ});
+         std::string seq = cleanSequence(e.value);
+         // a modified nucleotide whose one-letter code is not a base (DI's I) is the unknown nucleotide as AlphaFold 3
+@@ -690,7 +697,9 @@ inline Job jobFromJson(const std::string& text, std::vector<std::vector<JobTempl
+     {"alphafoldserver", {{"protein", {"sequence", "glycans", "modifications", "count", "maxTemplateDate", "useStructureTemplate"}},
+                          {"dna", {"sequence", "modifications", "count"}}, {"rna", {"sequence", "modifications", "count"}},
+                          {"ligand", {"ligand", "ion", "count"}}}},
+-    {"alphafold3", {{"protein", {"id", "sequence", "modifications", "description", "unpairedMsa", "unpairedMsaPath", "pairedMsa",
++    {"alphafold3", {{"protein", {"id", "sequence", 
++"cyclic",
++"modifications", "description", "unpairedMsa", "unpairedMsaPath", "pairedMsa",
+                                  "pairedMsaPath", "templates"}},
+                     {"dna", {"id", "sequence", "modifications", "description"}},
+                     {"rna", {"id", "sequence", "modifications", "description", "unpairedMsa", "unpairedMsaPath"}},
+@@ -849,7 +858,15 @@ inline Job jobFromJson(const std::string& text, std::vector<std::vector<JobTempl
+     }
+     e.type = type->second.first;
+     e.value = upper(trimWs(sequence->s));
+-    out.entities.push_back(e);
++    
++const Json* cyclic = body.get("cyclic");
++    if (!Json::absent(cyclic)) {
++      if (cyclic->kind != Json::Bool) refuse(where + ": `cyclic` is true or false");
++      if (cyclic->b && e.type != "protein")
++        refuse(where + ": `cyclic` is read for a protein chain only");
++      e.cyclic = cyclic->b;
++    }
++out.entities.push_back(e);
+   }
+   // checkChainIds: a chain id is upper-case ASCII letters and names one chain - AlphaFold 3's rule
+   // (re.fullmatch(r'[A-Z]+', id), no duplicate; google-deepmind/alphafold3 f43dfb8). Read leniently, a
+diff --git a/featurise/jsnum.h b/featurise/jsnum.h
+index 1270f38..b230b20 100644
+--- a/featurise/jsnum.h
++++ b/featurise/jsnum.h
+@@ -17,7 +17,7 @@ inline std::string jsNumber(double v) {
+   std::string sign = v < 0 ? "-" : "";
+   double a = std::fabs(v);
+   char buf[64];
+-#ifdef __APPLE__
++#if !defined(__cpp_lib_to_chars) || __cpp_lib_to_chars < 201611L
+   // (std::to_chars for a double needs macOS 13.3's libc++, and the Metal port runs on 13.0: the fewest
+   // significant digits whose correctly rounded decimal reads back as the same double - which is what
+   // to_chars' shortest form is, since printf rounds to the nearest)
+@@ -56,7 +56,7 @@ inline std::string jsNumber(double v) {
+ // the libc++ symbol needs macOS 13.3, and a call to it does not compile against an older deployment target.
+ inline std::string toCharsShortest(double v) {
+   char buf[64];
+-#ifdef __APPLE__
++#if !defined(__cpp_lib_to_chars) || __cpp_lib_to_chars < 201611L
+   if (std::isnan(v)) return std::signbit(v) ? "-nan" : "nan";
+   if (std::isinf(v)) return v < 0 ? "-inf" : "inf";
+   std::string sign = std::signbit(v) ? "-" : "";
+diff --git a/featurise/standalone.cpp b/featurise/standalone.cpp
+index 2443f56..0f77c08 100644
+--- a/featurise/standalone.cpp
++++ b/featurise/standalone.cpp
+@@ -12,6 +12,7 @@
+ #include "standalone_api.h"
+ #include "folding_output.h"
+ #include "weights_dir.h"
++#include "retained_input.h"
+ 
+ namespace lf::standalone {
+ 
+@@ -144,6 +145,7 @@ INPUT
+                            DNA, RNA, ligands (CCD or SMILES), ions, glycans, modified residues and bases, covalent
+                            bonds, inline alignments and templates, userCCD, modelSeeds
+   --prepared=<path>        normalize the JSON/CIF job, preserve its annotations and save its prepared CIF
++  --save-input=<dir>       with --server, retain the exact prepared input before submission; dir must not exist
+   --max-template-date=DATE with a CIF --job, filter inline templates by release date (YYYY-MM-DD)
+   --sequence=<A>:<B>       the chains, joined by ':'
+   --kinds=protein,dna,rna  each chain's kind, in order (protein when absent)
+@@ -1010,7 +1012,15 @@ static int serverClient(Run& run, const PortSpec& p) {
+     baseFlags = prepareCifInDir(baseFlags, in, p.port, model, extra, &seeds);
+     if (p.seedFromCif && run.args.option("seed").empty() && !seeds.empty()) seededJob.push_back("--seed=" + std::to_string(seeds[0]));
+   }
+-  p.featurise(withAll(baseFlags, extra)(in), in);
++  const Args featureArgs = withAll(baseFlags, extra)(in);
++  p.featurise(featureArgs, in);
++  const std::string savedInput = run.args.option("save-input");
++  if (!savedInput.empty()) {
++    retainPreparedInput(in, savedInput);
++    Json flags; flags.kind = Json::Array;
++    for (const auto& flag : featureArgs.list) flags.a.push_back(input::value(flag));
++    writeText(savedInput + "/featurizer_argv.json", input::dump(flags) + "\n");
++  }
+   keepSearched(in, run.out);
+   // the job: its input, then a flag a line - the command's fold flags (a server refuses by name one a job cannot set)
+   std::string flags = in + "\n";
+@@ -1223,6 +1233,14 @@ int main(const char* port, int argc, char** argv, int (*fold)(int, char**)) {
+       if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(name, cmd, true); return 0; }
+     Run run(argc, argv, name == "af3" ? "af3" : name == "af2" ? "model_1_ptm" : name == "bioemu2" ? "bioemu2" : "ef2-fast-600m");
+     checkInputFlags(run.list, !run.args.option("batch").empty());
++    for (const auto& flag : run.list) {
++      const std::string prefix = "--save-input=";
++      if (flagName(flag) == "save-input" &&
++          (flag.compare(0, prefix.size(), prefix) != 0 || flag.size() == prefix.size()))
++        throw std::runtime_error("--save-input requires a nonempty new destination directory");
++    }
++    if (!run.args.option("save-input").empty() && run.args.option("server").empty())
++      throw std::runtime_error("--save-input requires --server and a new destination directory");
+     for (auto& a : run.list) {
+       std::string n = flagName(a);
+       if (n == "use-dropout" && (name != "af2" || !AF2_DROPOUT || a != "--use-dropout"))
+diff --git a/featurise/standalone.h b/featurise/standalone.h
+index b775006..0670614 100644
+--- a/featurise/standalone.h
++++ b/featurise/standalone.h
+@@ -270,7 +270,7 @@ struct Run {
+     std::vector<std::string> f;
+     for (auto& a : list) {
+       std::string n = flagName(a);
+-      if (n == "model" || n == "weights-dir" || n == "weights" || n == "esmc-weights" || n == "esm-weights" ||   // (weightsFor)
++      if (n == "model" || n == "weights-dir" || n == "weights" || n == "esmc-weights" || n == "esm-weights" || n == "save-input" ||   // (weightsFor; client snapshot)
+           processFlags().count(n) || (inputFlags().count(n) && !alsoInput.count(n))) continue;
+       f.push_back(a);
+     }

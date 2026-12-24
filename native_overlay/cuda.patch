@@ -1,0 +1,1191 @@
+diff --git a/.gitignore b/.gitignore
+index 4b870e3..21cddf9 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -41,3 +41,6 @@ omm/omm-relax
+ # MSA Pairformer's exported weights (dev/tools/export_msap.py), and the training quick start's directories
+ /weights/
+ /work/
++
++# Universe converted redesign checkpoints are runtime assets.
++/mpnn/weights/
+diff --git a/README.md b/README.md
+index de1ffab..f4cdd9e 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,15 @@
+-# colabfold-cuda
++# ProteinHunters-Native
++
++This is the native backend fork for [ProteinHunters-CUDA](https://github.com/yehlincho/ProteinHunters-CUDA).
++It tracks [colabfold-cuda `dad4a982`](https://github.com/sokrypton/colabfold-cuda/commit/dad4a98267155947551b7e5bd73e254f754ff5cc)
++and vendors [colabfold-cpp `b057e73e`](https://github.com/sokrypton/colabfold-cpp/commit/b057e73ecf1a832fa82733861dd2ea84c6af89f9) in `cpp/`.
++[`cpp/UPSTREAM_SOURCE.json`](cpp/UPSTREAM_SOURCE.json) records that base; ProteinHunters adds resident workers,
++binder query/profile conditioning, cyclic encoding and native MPNN integration. Gradient workers retain reference
++ESM2 math while prediction keeps upstream inference settings. Use the Python project
++[release guide](https://github.com/yehlincho/ProteinHunters-CUDA/blob/main/docs/release.md) for qualification scope and commands.
++
++Run `python3 tools/check_upstream.py` to compare both pins with upstream main; the
++[daily workflow](.github/workflows/check-upstream.yml) runs the same read-only check.
+ 
+ Protein structure prediction on an NVIDIA GPU: AlphaFold 2, AlphaFold 3 and the models built on it, ESMFold2
+ and BioEmu2, as native CUDA programs. Each model is one command at the top of the checkout (`./cf-af3`, `./cf-af2`,
+@@ -64,11 +75,23 @@ Development notes are in [`dev/`](dev/README.md).
+   ESMFold2's two large released models add about 6.5 GB; BioEmu2 about 1 GB; RFD4-Proteina about 470 MB.
+ - Python 3 only to run the gates (the regression tests).
+ 
++The MPNN parser and decoding-order regressions run in CPU CI without weights or a CUDA toolkit:
++
++```sh
++g++ -std=c++17 -O2 mpnn/test_pdb.cpp -o /tmp/test-mpnn-pdb
++/tmp/test-mpnn-pdb
++```
++
++For reproducibility, a prediction client can retain the exact input archive before it is submitted:
++`./cf-af3 --server=SERVER --job=job.json --save-input=NEW_DIRECTORY` (also `cf-ef2`). The directory must not
++already exist. It contains `model.idx`, `model.bin`, available template/components files and the actual
++`featurizer_argv.json`. No snapshot is written without the flag. This host-only path is covered by a fake-server CPU test.
++
+ ## Install
+ 
+ ```
+-git clone --recursive https://github.com/sokrypton/colabfold-cuda
+-cd colabfold-cuda
++git clone https://github.com/yehlincho/proteinhunters-native
++cd proteinhunters-native
+ bash build.sh                       # ./cf-af3, ./cf-af2 and ./cf-ef2 for the GPU in this machine
+ bash build.sh bioemu2 rfd4p msap    # the others, by name, when you want them
+ ```
+@@ -241,8 +264,8 @@ bash grad/run_gates.sh    # the training graph (hours; needs the reference envir
+   featurisers are held to, byte for byte, by its `npm run test:featurise`. The JavaScript exporters, the ColabFold
+   parity tools and LocalFold's JavaScript RFD4-Proteina reference stay there with it, so this repository has no JavaScript.
+ - **[colabfold-metal](https://github.com/sokrypton/colabfold-metal)** is the same set of ports for Apple silicon.
+-  `cpp/` is the same files, byte for byte, in both repositories, so a change to the featuriser merges from one to
+-  the other.
++  The upstream ports share `cpp/`. This fork vendors that source at the recorded pin and retains its
++  ProteinHunters featurizer extensions.
+ 
+ ## Credits and licence
+ 
+diff --git a/af3/src/af3.cu b/af3/src/af3.cu
+index 1649b98..d901df0 100644
+--- a/af3/src/af3.cu
++++ b/af3/src/af3.cu
+@@ -22,7 +22,7 @@
+ #include "confidence.cuh"
+ #include "affinity.cuh"
+ #include "structural.cuh"
+-#include "../../cpp/featurise/af3_weights.h"   // the weight walk: the bundle read as published, no map
++#include "../../cpp/featurise/af3_weights.h"
+ #include "profile.cuh"
+ 
+ // --samples, --seed and --seeds: read strictly, as every port reads them (cpp/featurise/run_flags.h)
+@@ -173,6 +173,7 @@ static int foldMain(int argc, char** argv) {
+                             // is a thread of this process that always ends in model.idx or model.failed, and an MMseqs2
+                             // queue can outlast any timeout
+   double memoryGB = 0;
++  std::string softSequence;
+   std::string serveDir;     // --serve=DIR: stay up, the weights resident, folding each job dropped in DIR
+   std::string affinityChain; // --affinity=<chain>: boltz2's affinity head for that ligand, after a second pass (Boltz's)
+   // one precision path; --f32 is the float32 reference the oracles hold to 1e-6, for the gates (processSettings:
+@@ -185,7 +186,10 @@ static int foldMain(int argc, char** argv) {
+     else if (!strcmp(argv[i], "--stages")) STAGES = true;
+     else if (!strcmp(argv[i], "--fold")) {}    // (accepted: every fold folds - the worker, the gates and the standalone pass it)
+     else if (!strcmp(argv[i], "--profile")) profile = true;
+-    else if (!strcmp(argv[i], "--chai-second-order")) CHAI_SECOND_ORDER = true;     // chai-lab's two calls a step
++    else if (!strcmp(argv[i], "--chai-second-order")) CHAI_SECOND_ORDER = true
++;
++    else if (!strncmp(argv[i], "--soft-sequence=", 16)) softSequence = argv[i] + 16
++;     // chai-lab's two calls a step
+     else if (!strncmp(argv[i], "--steps=", 8)) steps = atoi(argv[i] + 8);
+     else if (!strncmp(argv[i], "--recycles=", 11)) recycles = atoi(argv[i] + 11);
+     else if (!strncmp(argv[i], "--memory=", 9)) memoryGB = atof(argv[i] + 9);   // GB this process may hold (common.cuh, memBudget)
+@@ -351,6 +355,7 @@ static int foldMain(int argc, char** argv) {
+     catch (const std::exception& e) { fprintf(stderr, "Error: %s\n", e.what()); return 1; }
+   }
+   M.load(inputs[which]); DATA_DIR = inputs[which]; loadChainNames(DATA_DIR);   // (the job's chain ids, which the output files name chains by: structure.h)
++  phLoadSoft(softSequence);
+   SHORT_PAIR_OWN = 0;     // (the room the ordinary paths are judged by: this input's own, measured at its first ask)
+   // OpenDDE reads 1,280 rows a pass (its msa_depth, config/data.py), not AF3's 1,024 - its dialect's msaDepth
+   msaCap = M.has("trunk.dialect.msaDepth") ? (int)M.meta("trunk.dialect.msaDepth") : 1024;
+@@ -1493,10 +1498,11 @@ static int foldMain(int argc, char** argv) {
+       MSA_DRAW = msaDraw0;
+       diffusion = diffusion0; recycleTolerance = tolerance0;
+       saveEmbeddings = embeddings0; saveDistogram = distogram0; CHAI_SECOND_ORDER = secondOrder0;
+-      framesDir.clear(); affinityChain.clear();
++      framesDir.clear(); affinityChain.clear(); softSequence.clear();
+       bool jobSeed = false, jobSeeds = false, jobDefaults = false, jobModelDefaults = false, setR = false, setS = false, setSteps = false; seed = seedArg; seedsArg = seedsArg0;
+       for (auto& f : flags) {
+-        if (!f.compare(0, 6, "--out=")) out = f.substr(6);
++        if (!f.compare(0, 16, "--soft-sequence=")) softSequence = f.substr(16);
++        else if (!f.compare(0, 6, "--out=")) out = f.substr(6);
+         else if (!f.compare(0, 10, "--samples=")) { if (!samplesFlag(f.c_str() + 10, samples)) return 1; setS = true; }
+         else if (!f.compare(0, 8, "--steps=")) { steps = atoi(f.c_str() + 8); setSteps = true; }
+         else if (int r = diffusionFlag(f.c_str(), diffusion)) { if (r < 0) return 1; }
+diff --git a/af3/src/atom.cuh b/af3/src/atom.cuh
+index 1009b3d..ee0d3f0 100644
+--- a/af3/src/atom.cuh
++++ b/af3/src/atom.cuh
+@@ -1638,14 +1638,19 @@ inline EncoderOut atomEncoder(const std::string& E, const std::string& refPrefix
+ // MOVE to two trailing columns, 447 and 448, which the walk's joined DN rows read (af3_weights.h withDnRows;
+ // af3-any-model's model.hf3_dn_columns). `isDna` is null for the 447.
+ __global__ void targetFeatK(const int* aatype, const float* profile, const float* delMean, const float* atom,
+-                            const int* isDna, float* out, int tokens) {
++                            const int* isDna, float* out, int tokens,
++                            const float* soft = nullptr, const int* mask = nullptr) {
+   const int width = 31 * 2 + 1 + 384 + (isDna ? 2 : 0);
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t >= (size_t)tokens * width) return;
+   int token = (int)(t / width), c = (int)(t % width);
+   const bool dna = isDna && isDna[token];
+   float v;
+-  if (c < 31) v = aatype[token] == c && !(dna && c == 30) ? 1.f : 0.f;
++  if (soft && mask[token] && c < 62) {
++    int aa = c < 31 ? c : c - 31;
++    v = aa < 20 ? soft[(size_t)token * 20 + aa] : 0.f;
++  }
++  else if (c < 31) v = aatype[token] == c && !(dna && c == 30) ? 1.f : 0.f;
+   else if (c < 62) v = dna && c == 61 ? 0.f : profile[token * 31 + (c - 31)];
+   else if (c == 62) v = delMean[token];
+   else if (c < 447) v = atom[(size_t)token * 384 + (c - 63)];
+@@ -1659,15 +1664,30 @@ __global__ void targetFeatK(const int* aatype, const float* profile, const float
+ __global__ void targetFeatSumK(float* tf, const int* aatype, const float* profile, const float* delMean,
+                                const int* isDna, const int* isRna, const int* isLigand, const int* isModified,
+                                const float* wRes, const float* wProf, const float* wMol, const float* wMethod,
+-                               const float* wMod, const float* dnRes, const float* dnProf, int method, int tokens, int C) {
++                               const float* wMod, const float* dnRes, const float* dnProf, int method, int tokens, int C
++,
++                               const float* soft = nullptr, const int* mask = nullptr
++) {
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t >= (size_t)tokens * C) return;
+   int token = (int)(t / C), c = (int)(t % C);
+   float v = 0;
+   int a = aatype[token];
+-  if (a >= 0 && a < 31) v += wRes[a * C + c];
++  if (
++soft && mask[token]) {
++    for (int k = 0; k < 20; ++k) {
++      v += soft[(size_t)token * 20 + k] * wRes[k * C + c];
++    }
++    for (int k = 0; k < 20; ++k) {
++      v += soft[(size_t)token * 20 + k] * wProf[k * C + c];
++    }
++  } else {
++    if (
++a >= 0 && a < 31) v += wRes[a * C + c];
+   for (int k = 0; k < 31; ++k) v += profile[token * 31 + k] * wProf[k * C + c];
+-  v += delMean[token] * wProf[31 * C + c];
++  
++}
++v += delMean[token] * wProf[31 * C + c];
+   // Boltz's DN, the DNA unknown: a DNA token adds DN's column less N's by its class-30 weight (null before the rows)
+   if (dnRes && isDna && isDna[token]) v += (a == 30 ? dnRes[c] : 0.f) + profile[token * 31 + 30] * dnProf[c];
+   // (a flag the batch does not carry is false everywhere)
+@@ -1774,7 +1794,9 @@ inline float* buildTargetFeat(const std::string& plmOut = {}) {
+       Fdev("batch.deletionMean"), flagDev("batch.isDna"), flagDev("batch.isRna"), flagDev("batch.isLigand"), flagDev("batch.isModified"),
+       W(S + "resType"), W(S + "msaProfile"), W(S + "molType"), W(S + "method"), W(S + "modified"),
+       hasW(S + "dnResType") ? W(S + "dnResType") : nullptr, hasW(S + "dnMsaProfile") ? W(S + "dnMsaProfile") : nullptr,
+-      M.has("batch.method") ? (int)M.meta("batch.method") : 1, tokens, C);
++      M.has("batch.method") ? (int)M.meta("batch.method") : 1, tokens, C
++, PH_SOFT, PH_MASK
++);
+     return tf;
+   }
+   // (the width the trunk's projections were read at: 447, or 449 with the DNA unknown's rows joined on)
+@@ -1787,6 +1809,6 @@ inline float* buildTargetFeat(const std::string& plmOut = {}) {
+   EncoderOut e = atomEncoder("targetFeat.encoder", "targetFeat.reference", nullptr, nullptr, nullptr);
+   float* tf = scratch<float>("targetFeat", (size_t)tokens * F);
+   targetFeatK<<<blocks((size_t)tokens * F), 256, 0, STREAM>>>(Idev("batch.aatype"), Fdev("batch.profile"),
+-    Fdev("batch.deletionMean"), e.tokenAct, dn ? Idev("batch.isDna") : nullptr, tf, tokens);
++    Fdev("batch.deletionMean"), e.tokenAct, dn ? Idev("batch.isDna") : nullptr, tf, tokens, PH_SOFT, PH_MASK);
+   return tf;
+ }
+diff --git a/af3/src/confidence.cuh b/af3/src/confidence.cuh
+index a1d4c2b..1e7a518 100644
+--- a/af3/src/confidence.cuh
++++ b/af3/src/confidence.cuh
+@@ -374,7 +374,10 @@ inline void boltz2Reembed(float* pair, float* single, const float* trunkPair, co
+   if (lenW(R + "relPosProject") != (size_t)139 * C) { fprintf(stderr, "relPosProject is not 139 x %d\n", C); lfExit(1); }
+   WITH_PT(p16, relativeEncodingK<PT><<<blocks((C & 3) == 0 ? (pairs * (C >> 2)) : (pairs * C)), 256, 0, STREAM>>>(
+     Idev("batch.features.residueIndex"), Idev("batch.features.tokenIndex"), Idev("batch.features.asymId"),
+-    Idev("batch.features.entityId"), Idev("batch.features.symId"), W(R + "relPosProject"), pair, n, C, 32, 2));
++    Idev("batch.features.entityId"), Idev("batch.features.symId"), W(R + "relPosProject"), pair, n, C, 32, 2
++, 0, 0,
++    M.has("batch.features.cyclicPeriod") ? Idev("batch.features.cyclicPeriod") : nullptr
++));
+   float* lrp = scratch<float>("conf.lrp", 4 * (size_t)n * C);
+   float *left = lrp, *right = lrp + (size_t)n * C, *p1 = lrp + 2 * (size_t)n * C, *p2 = lrp + 3 * (size_t)n * C;
+   {
+@@ -429,7 +432,10 @@ inline void boltz2ReembedRows(float* base, float* single, const void* trunkRows,
+   if (lenW(R + "relPosProject") != (size_t)139 * C) { fprintf(stderr, "relPosProject is not 139 x %d\n", C); lfExit(1); }
+   relativeEncodingK<B16><<<blocks((C & 3) == 0 ? (hp * (C >> 2)) : (hp * C)), 256, 0, STREAM>>>(
+     Idev("batch.features.residueIndex"), Idev("batch.features.tokenIndex"), Idev("batch.features.asymId"),
+-    Idev("batch.features.entityId"), Idev("batch.features.symId"), W(R + "relPosProject"), base, n, C, 32, 2, hf * C, (hf + hp) * C);
++    Idev("batch.features.entityId"), Idev("batch.features.symId"), W(R + "relPosProject"), base, n, C, 32, 2, hf * C, (hf + hp) * C
++,
++    M.has("batch.features.cyclicPeriod") ? Idev("batch.features.cyclicPeriod") : nullptr
++);
+   float* lrp = scratch<float>("conf.lrp", 4 * (size_t)n * C);
+   float *left = lrp, *right = lrp + (size_t)n * C, *p1 = lrp + 2 * (size_t)n * C, *p2 = lrp + 3 * (size_t)n * C;
+   {
+diff --git a/af3/src/sampler.cuh b/af3/src/sampler.cuh
+index 9790ee5..ce495de 100644
+--- a/af3/src/sampler.cuh
++++ b/af3/src/sampler.cuh
+@@ -700,20 +700,20 @@ inline void writeConfidences(const std::string& pdbPath, const std::vector<size_
+   // matrices); std::to_chars's fixed precision rounds exactly as "%.2f" does, so the bytes are the same
+   std::string j;
+   j.reserve((size_t)n * n * 14 + order.size() * 16 + 4096);
+-  auto fixed2 = [&](float v) { char b[64]; auto r = std::to_chars(b, b + sizeof b, v, std::chars_format::fixed, 2); j.append(b, r.ptr); };
++  auto number = [&](float v) { char b[64]; auto r = std::to_chars(b, b + sizeof b, v, std::chars_format::general, 9); j.append(b, r.ptr); };
+   auto matrix = [&](const std::vector<float>& m) {
+     j += "[";
+     for (int i = 0; i < n; ++i) {
+       j += i ? ",\n  [" : "[";
+-      for (int c = 0; c < n; ++c) { if (c) j += ", "; fixed2(m[(size_t)i * n + c]); }
++      for (int c = 0; c < n; ++c) { if (c) j += ", "; number(m[(size_t)i * n + c]); }
+       j += "]";
+     }
+     j += "]";
+   };
+-  j += "{\"atom_chain_ids\": [";
++  j += "{\"serialization\": \"roundtrip-v1\", \"atom_chain_ids\": [";
+   for (size_t k = 0; k < order.size(); ++k) { if (k) j += ", "; j += "\"" + chainId(asym[order[k] / dense]) + "\""; }
+   j += "],\n \"atom_plddts\": [";
+-  for (size_t k = 0; k < order.size(); ++k) { if (k) j += ", "; fixed2(plddt[order[k]]); }
++  for (size_t k = 0; k < order.size(); ++k) { if (k) j += ", "; number(plddt[order[k]]); }
+   j += "],\n";
+   if (!contact.empty()) { j += " \"contact_probs\": "; matrix(contact); j += ",\n"; }
+   j += " \"pae\": "; matrix(pae);
+@@ -736,7 +736,7 @@ inline void writeConfidences(const std::string& pdbPath, const std::vector<size_
+   if (!tmTerm.empty()) cs = ptm::chainScores(tmTerm.data(), n, L, frame.data());
+   else { cs.pair.assign((size_t)nc * nc, NAN); cs.ptm.assign(nc, NAN); cs.iptm.assign(nc, NAN); }
+   const std::vector<double>& chainPtm = cs.ptm; const std::vector<double>& chainIptm = cs.iptm; const std::vector<double>& pairIptm = cs.pair;
+-  auto num = [](FILE* f, double v) { if (std::isfinite(v)) fprintf(f, "%.2f", v); else fprintf(f, "null"); };
++  auto num = [](FILE* f, double v) { if (std::isfinite(v)) fprintf(f, "%.17g", v); else fprintf(f, "null"); };
+   f = openOut(stem + "_summary_confidences.json", "w");
+   // chain_ids: one entry per CHAIN, in the order of chain_pair_iptm and chain_ptm (AlphaFold 3 since
+   // google-deepmind/alphafold3 97de3b2; one per token before it) - token_chain_ids is the per-token list
+@@ -805,9 +805,9 @@ inline void writeConfidences(const std::string& pdbPath, const std::vector<size_
+       fprintf(f, "]");
+     }
+     fprintf(f, "],\n");
+-    if (std::isfinite(iptm)) fprintf(f, "  \"iptm\": %.2f,\n", iptm);
+-    fprintf(f, "  \"ptm\": %.2f,\n  \"ranking_score\": %.2f,\n", ptm, ranking);
+-    fprintf(f, "  \"fraction_disordered\": %.2f,\n  \"has_clash\": %.1f,\n  \"mean_plddt\": %.2f\n}\n",
++    if (std::isfinite(iptm)) fprintf(f, "  \"iptm\": %.17g,\n", iptm);
++    fprintf(f, "  \"ptm\": %.17g,\n  \"ranking_score\": %.17g,\n", ptm, ranking);
++    fprintf(f, "  \"fraction_disordered\": %.17g,\n  \"has_clash\": %.17g,\n  \"mean_plddt\": %.17g\n}\n",
+             fractionDisordered, hasClash ? 1.0 : 0.0, meanPlddt);
+   }
+   fclose(f);
+diff --git a/af3/src/trunk.cuh b/af3/src/trunk.cuh
+index d36b612..8c968cf 100644
+--- a/af3/src/trunk.cuh
++++ b/af3/src/trunk.cuh
+@@ -4,6 +4,9 @@
+ #include "pairtrack.cuh"
+ #include "sharded.cuh"
+ #include "constraints.cuh"
++
++#include "design_soft.cuh"
++
+ #include "../../cpp/featurise/msa_draw.h"
+ 
+ // which rows a trunk pass reads (cpp/featurise/msa_draw.h, shared/af3/msa-draw.js): "slot", every fold's default -
+@@ -153,11 +156,18 @@ __global__ void outerSumRowsK(const float* left, const float* right, const float
+ }
+ // AF3's relative encoding, 139 one-hot columns, folded straight into its projection: each
+ // pair adds the four or five weight rows its one-hot selects.
++__device__ __forceinline__ int cyclicSeparation(int d, int period) {
++  if (period <= 0) return d;
++  d %= period;
++  if (2 * d > period) d -= period;
++  else if (2 * d < -period) d += period;
++  return d;
++}
+ template <class PT = float>
+ __global__ void relativeEncodingK(const int* residueIndex, const int* tokenIndex, const int* asymId,
+                                   const int* entityId, const int* symId, const float* Wpos, float* pair,
+                                   int n, int C, int maxIdx, int maxChain, size_t t0 = 0, size_t tEnd = 0,
+-                                  bool residueGate = false) {
++                                  bool residueGate = false, const int* cyclicPeriod = nullptr) {
+   // [t0, tEnd): the elements this launch covers (a sharded pair's held rows); tEnd 0, all of them
+   size_t end = tEnd ? tEnd : (size_t)n * n * C;
+   if ((C & 3) == 0 && (t0 & 3) == 0 && (end & 3) == 0) {
+@@ -168,7 +178,9 @@ __global__ void relativeEncodingK(const int* residueIndex, const int* tokenIndex
+     int positionBins = 2 * maxIdx + 2;
+     auto clamp = [](int v, int hi) { return v < 0 ? 0 : (v > hi ? hi : v); };
+     bool sameChain = asymId[i] == asymId[j], sameEntity = entityId[i] == entityId[j];
+-    int offset = clamp(residueIndex[i] - residueIndex[j] + maxIdx, 2 * maxIdx);
++    int separation = residueIndex[i] - residueIndex[j];
++    if (cyclicPeriod != nullptr && sameChain) separation = cyclicSeparation(separation, cyclicPeriod[i]);
++    int offset = clamp(separation + maxIdx, 2 * maxIdx);
+     // (helixfold3, relposSameResidue: the position block gated on an equal residue index in ANY chain)
+     int c0 = (residueGate ? residueIndex[i] == residueIndex[j] : sameChain) ? offset : 2 * maxIdx + 1;
+     bool sameResidue = sameChain && residueIndex[i] == residueIndex[j];
+@@ -194,7 +206,9 @@ __global__ void relativeEncodingK(const int* residueIndex, const int* tokenIndex
+   int positionBins = 2 * maxIdx + 2;
+   auto clamp = [](int v, int hi) { return v < 0 ? 0 : (v > hi ? hi : v); };
+   bool sameChain = asymId[i] == asymId[j], sameEntity = entityId[i] == entityId[j];
+-  int offset = clamp(residueIndex[i] - residueIndex[j] + maxIdx, 2 * maxIdx);
++  int separation = residueIndex[i] - residueIndex[j];
++  if (cyclicPeriod != nullptr && sameChain) separation = cyclicSeparation(separation, cyclicPeriod[i]);
++  int offset = clamp(separation + maxIdx, 2 * maxIdx);
+   int c0 = (residueGate ? residueIndex[i] == residueIndex[j] : sameChain) ? offset : 2 * maxIdx + 1;
+   bool sameResidue = sameChain && residueIndex[i] == residueIndex[j];
+   int tokenOffset = clamp(tokenIndex[i] - tokenIndex[j] + maxIdx, 2 * maxIdx);
+@@ -1042,7 +1056,8 @@ void embed(Trunk& t, const std::function<void(const char*, const float*, size_t)
+   else WITH_PT(t.p16, relativeEncodingK<PT><<<blocks((C & 3) == 0 ? (hp * (C >> 2)) : (hp * C)), 256, 0, STREAM>>>(
+     Idev("batch.features.residueIndex"), Idev("batch.features.tokenIndex"), Idev("batch.features.asymId"),
+     Idev("batch.features.entityId"), Idev("batch.features.symId"), W(E + "positionActivations"),
+-    base, n, C, 32, 2, hf * C, (hf + hp) * C, M.flag("trunk.dialect.relposSameResidue")));
++    base, n, C, 32, 2, hf * C, (hf + hp) * C, M.flag("trunk.dialect.relposSameResidue"),
++    M.has("batch.features.cyclicPeriod") ? Idev("batch.features.cyclicPeriod") : nullptr));
+   if (M.has("batch.bondMatrix")) {
+     // bond_embedding: bias-free, one input column (the token-pair contact); zero for a polymer
+     // without links
+@@ -1096,6 +1111,7 @@ void embed(Trunk& t, const std::function<void(const char*, const float*, size_t)
+                                                      hasW(E + "boltz2DnMsa") ? W(E + "boltz2DnMsa") : nullptr,
+                                                      M.has("batch.isDna") ? Idev("batch.isDna") : nullptr, t.queryDrawn,
+                                                      t.msaPairedRows);
++  if (PH_SOFT) phMsaSoftK<<<blocks(rows * t.Cm), 256, 0, STREAM>>>(t.msa, t.msaRows, W(E + "msaActivations"), PH_SOFT, PH_MASK, rows, n, t.Cm);
+   buildSingle();
+   ++t.pass;
+ }
+diff --git a/build.sh b/build.sh
+index 9d8f925..4ae90d9 100644
+--- a/build.sh
++++ b/build.sh
+@@ -41,7 +41,7 @@ for a in $archs; do
+ done
+ [ ${#ports[@]} -gt 0 ] || ports=(af3 af2 ef2)
+ for port in "${ports[@]}"; do      # (named before anything is forked: a typo must not leave half a build running)
+-  case "$port" in af3|af2|plm|ef2|msap|mfold|bioemu2|rfd4p|featurise) ;; *) echo "unknown port $port (af3, af2, plm, ef2, msap, mfold, bioemu2, rfd4p, featurise)" >&2; exit 1 ;; esac
++  case "$port" in af3|af2|plm|ef2|msap|mfold|bioemu2|rfd4p|mpnn|featurise) ;; *) echo "unknown port $port (af3, af2, plm, ef2, msap, mfold, bioemu2, rfd4p, mpnn, featurise)" >&2; exit 1 ;; esac
+ done
+ cc="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '. ')"
+ arch="sm_$cc"; [ "$cc" = 100 ] && arch=sm_100a   # (a B200: the arch-specific target, which carries the tcgen05 kernels)
+@@ -134,7 +134,7 @@ if [ -z "$cc" ]; then for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
+   echo "no NVIDIA GPU (nvidia-smi says nothing) - to build for a card that is not here, name it: --archs=\"80\"" >&2; exit 1; fi
+ building=(); ready=()
+ for port in "${ports[@]}"; do
+-  case "$port" in featurise) continue ;; af3|af2) fast=--use_fast_math ;; plm|ef2|msap|mfold|bioemu2|rfd4p) fast="" ;; *) echo "unknown port $port" >&2; exit 1 ;; esac
++  case "$port" in featurise) continue ;; af3|af2) fast=--use_fast_math ;; plm|ef2|msap|mfold|bioemu2|rfd4p|mpnn) fast="" ;; *) echo "unknown port $port" >&2; exit 1 ;; esac
+   # AF3 - the page's default model, so usually the first fold - at full priority and the others niced: a
+   # Colab VM has two cores and three compiles, and the first fold waits only on its own port's binary
+   prio=""; [ "$port" = af3 ] || prio="nice -n 10"
+@@ -147,6 +147,7 @@ for port in "${ports[@]}"; do
+   # (the object a port links, and the stamp file that says it is the current one: the link waits
+   # for that stamp, so a featuriser compiling beside it is never linked half-built or stale)
+   extra=(); link=("$sobj"); linkstamp="$sobj.stamp"; linkwant="$fstamp"
++  [ "$port" != mpnn ] || link=()
+   [ "$port" != plm ] || { extra=("$here"/ef2/src/*.cuh); link=(); }
+   [ "$port" != msap ] || { extra=("$here"/ef2/src/*.cuh "$here"/ef2/src/fp8tri.cu); link=(); }
+   # (mfold is Qwen3 on ef2's gemm and swiglu, so their headers are its sources too; it links no featuriser)
+diff --git a/cpp b/cpp
+--- a/cpp
++++ b/cpp
+@@ -1 +1 @@
+-Subproject commit d43043f3479a225be6f24b7018b703000a8d57c9
++Subproject commit d43043f3479a225be6f24b7018b703000a8d57c9-dirty
+diff --git a/ef2/src/atoms.cuh b/ef2/src/atoms.cuh
+index 50f12b6..eac55d2 100644
+--- a/ef2/src/atoms.cuh
++++ b/ef2/src/atoms.cuh
+@@ -851,8 +851,12 @@ inline void inputsEmbedder(int T, int A, float* sInputs, int sWidth, bool check
+   // the alignment's profile and mean deletion only where the checkpoint reads them: the released models do; the
+   // experimental tier (disable_msa_features) zeroes both, and its bundles predate the field
+   const bool msaFeatures = M.has("meta/msaFeatures") && M.meta("meta/msaFeatures") > 0;
+-  tailInputsK<<<blocks((size_t)T * (2 * K + 1)), 256, 0, STREAM>>>(W("aatype"), msaFeatures ? W("profile") : nullptr,
+-                                                                 msaFeatures ? W("deletion_mean") : nullptr, sInputs,
+-                                                                 T, Ct, K, sWidth);
++  extern float* EF2_SOFT_AATYPE;
++  extern float* EF2_SOFT_PROFILE;
++  tailInputsK<<<blocks((size_t)T * (2 * K + 1)), 256, 0, STREAM>>>(
++      EF2_SOFT_AATYPE ? EF2_SOFT_AATYPE : W("aatype"),
++      msaFeatures ? (EF2_SOFT_PROFILE ? EF2_SOFT_PROFILE : W("profile")) : nullptr,
++      msaFeatures ? W("deletion_mean") : nullptr, sInputs,
++      T, Ct, K, sWidth);
+   freeAtoms(at);
+ }
+diff --git a/ef2/src/confidence.cuh b/ef2/src/confidence.cuh
+index 59555d7..aa77fcc 100644
+--- a/ef2/src/confidence.cuh
++++ b/ef2/src/confidence.cuh
+@@ -622,7 +622,7 @@ inline std::string confidenceStem(const std::string& pdb) {
+   return pdb.size() > 4 && (pdb.substr(pdb.size() - 4) == ".pdb" || cifPath(pdb))
+            ? pdb.substr(0, pdb.size() - 4) : pdb;
+ }
+-inline void writeConfidences(const std::string& pdb, int T, const Confidence& conf, const std::vector<float>& contacts = {}) {
++inline void writeConfidences(const std::string& pdb, const std::string& templatePath, int T, const Confidence& conf, const std::vector<float>& contacts = {}) {
+   const std::string stem = confidenceStem(pdb);
+   std::vector<int> asym(T), res(T);
+   CK(cudaMemcpy(asym.data(), Idev("asym_id"), T * 4, cudaMemcpyDeviceToHost));
+@@ -632,17 +632,53 @@ inline void writeConfidences(const std::string& pdb, int T, const Confidence& co
+   int first = *std::min_element(asym.begin(), asym.end());     // (EF2 counts chains and residues from 0;
+   FILE* f = openOut(stem + "_confidences.json", "w");    //  the PDB from A and 1)
+   {
+-    std::string j = "{\"pae\": ";
+-    appendMatrix2(j, conf.pae.data(), T);
+-    if (!contacts.empty()) { j += ",\n \"contact_probs\": "; appendMatrix2(j, contacts.data(), T); }
++    
++auto matrix = [](std::string& j, const float* values, int n) {
++      j += "[";
++      for (int i = 0; i < n; ++i) {
++        j += i ? ",[" : "[";
++        for (int k = 0; k < n; ++k) {
++          if (k) j += ",";
++          char b[64]; snprintf(b, sizeof b, "%.9g", values[(size_t)i * n + k]); j += b;
++        }
++        j += "]";
++      }
++      j += "]";
++    };
++std::string j = "{\"serialization\": \"roundtrip-v1\", \"pae\": ";
++    matrix(j, conf.pae.data(), T);
++    if (!contacts.empty()) { j += ",\n \"contact_probs\": "; matrix(j, contacts.data(), T); }
+     fwrite(j.data(), 1, j.size(), f);
+   }
+   fprintf(f, ",\n \"token_plddts\": [");
+-  for (int i = 0; i < T; ++i) fprintf(f, "%s%.2f", i ? ", " : "", 100.f * conf.plddtToken[i]);
++  for (int i = 0; i < T; ++i) fprintf(f, "%s%.9g", i ? ", " : "", 100.f * conf.plddtToken[i]);
+   fprintf(f, "],\n \"token_chain_ids\": [");
+   for (int i = 0; i < T; ++i) fprintf(f, "%s\"%s\"", i ? ", " : "", chainId(asym[i] - first + 1).c_str());
+   fprintf(f, "],\n \"token_res_ids\": [");
+-  for (int i = 0; i < T; ++i) fprintf(f, "%s%d", i ? ", " : "", res[i] + 1);
++  for (int i = 0; i < T; ++i) fprintf(f, "%s%d", i ? ", " : "", res[i] + 1
++);
++  fprintf(f, "],\n \"atom_chain_ids\": [");
++  std::ifstream atoms(templatePath);
++  if (!atoms) throw std::runtime_error("missing confidence atom template: " + templatePath);
++  std::vector<int> order;
++  std::string line;
++  while (std::getline(atoms, line)) {
++    if ((line.rfind("ATOM", 0) == 0 || line.rfind("HETATM", 0) == 0) && line.size() >= 66) {
++      int a = (int)lround(atof(line.substr(30, 8).c_str())) * 1000 + (int)lround(atof(line.substr(38, 8).c_str()));
++      if (a < 0 || (size_t)a >= conf.plddtAtom.size()) throw std::runtime_error("invalid confidence atom index");
++      if (!order.empty()) fprintf(f, ", ");
++      if (cifPath(pdb)) {
++        int token = conf.atomToken.at(a);
++        fprintf(f, "\"%s\"", chainId(asym.at(token) + 1).c_str());
++      } else {
++        fprintf(f, "\"%c\"", line[21]);
++      }
++      order.push_back(a);
++    }
++  }
++  fprintf(f, "],\n \"atom_plddts\": [");
++  for (size_t i = 0; i < order.size(); ++i) fprintf(f, "%s%.9g", i ? ", " : "", 100.f * conf.plddtAtom[order[i]]
++);
+   fprintf(f, "]}\n");
+   fclose(f);
+   // 🔴 THE CHAIN-LEVEL FIELDS, AS ALPHAFOLD 3 DEFINES THEM (cpp/featurise/ptm.h, every port's): chain_pair_iptm off
+@@ -671,7 +707,7 @@ inline void writeConfidences(const std::string& pdb, int T, const Confidence& co
+     frame = ptm::frameMask(T, lig.data(), asym.data(), res.data(), pos.data(), live.data());
+   }
+   const ptm::Chains cs = ptm::reduceRows(conf.tmChainRows.data(), T, L, frame.data());
+-  auto num = [](FILE* g, double v) { if (std::isfinite(v)) fprintf(g, "%.4f", v); else fprintf(g, "null"); };
++  auto num = [](FILE* g, double v) { if (std::isfinite(v)) fprintf(g, "%.17g", v); else fprintf(g, "null"); };
+   auto list = [&](FILE* g, const char* key, const std::vector<double>& v) {
+     fprintf(g, "\"%s\": [", key);
+     for (int a = 0; a < (int)v.size(); ++a) { if (a) fprintf(g, ", "); num(g, v[a]); }
+@@ -721,7 +757,7 @@ inline void writeConfidences(const std::string& pdb, int T, const Confidence& co
+     for (int c = 0; c < nc; ++c) if (cnt[c] > 0) plddt[c] = sum[c] / cnt[c];
+     list(f, "chain_plddt", plddt);
+   }
+-  if (chains) fprintf(f, "\"ptm\": %.4f, \"iptm\": %.4f, \"mean_plddt\": %.2f}\n", conf.ptm, conf.iptm, 100 * conf.meanPlddt);
+-  else fprintf(f, "\"ptm\": %.4f, \"iptm\": null, \"mean_plddt\": %.2f}\n", conf.ptm, 100 * conf.meanPlddt);
++  if (chains) fprintf(f, "\"ptm\": %.17g, \"iptm\": %.17g, \"mean_plddt\": %.9g}\n", conf.ptm, conf.iptm, 100 * conf.meanPlddt);
++  else fprintf(f, "\"ptm\": %.17g, \"iptm\": null, \"mean_plddt\": %.9g}\n", conf.ptm, 100 * conf.meanPlddt);
+   fclose(f);
+ }
+diff --git a/ef2/src/ef2.cu b/ef2/src/ef2.cu
+index 1093628..66396bd 100644
+--- a/ef2/src/ef2.cu
++++ b/ef2/src/ef2.cu
+@@ -19,7 +19,7 @@
+ #include "sampler.cuh"
+ #include "confidence.cuh"
+ #include "../../af3/src/profile.cuh"
+-#include "mgtrunk.cuh"      // (--gpus=N: the trunk across several GPUs)
++#include "mgtrunk.cuh"
+ 
+ __global__ void gatherStateK(const float* x, const int* tokenToRow, float* out, int T, int states, int k, int C) {
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+@@ -79,10 +79,56 @@ static std::string writeWarmInput(int T, int A) {
+ 
+ // one input, loaded: the whole fold. warm: the same launches on a synthetic input, nothing printed or
+ // written - every weight conversion, cuBLAS plan and kernel module loaded while the real input is exported
++float* EF2_SOFT_AATYPE = nullptr;
++float* EF2_SOFT_PROFILE = nullptr;
++static void phClearEf2Soft() {
++  if (EF2_SOFT_AATYPE) CK(cudaFree(EF2_SOFT_AATYPE));
++  if (EF2_SOFT_PROFILE) CK(cudaFree(EF2_SOFT_PROFILE));
++  EF2_SOFT_AATYPE = nullptr; EF2_SOFT_PROFILE = nullptr;
++}
++static void phLoadEf2Soft(const std::string& path) {
++  phClearEf2Soft();
++  if (path.empty()) return;
++  if (mg::WORLD > 1) throw std::runtime_error("soft protein initialization requires a single GPU");
++  const int T = (int)M.meta("meta/tokens"), K = (int)M.meta("meta/classes");
++  const int* asym = M.i("asym_id");
++  const int* mol = M.i("mol_type");
++  std::ifstream in(path); std::string magic; int count = 0;
++  if (!(in >> magic >> count) || magic != "PH_SOFT_V1" || count < 1 || count > T)
++    throw std::runtime_error("invalid soft sequence header");
++  int actual = 0; for (int i = 0; i < T; ++i) if (asym[i] == 0) ++actual;
++  if (actual != count) throw std::runtime_error("soft sequence length differs from binder chain");
++  std::vector<float> aat(M.f("aatype"), M.f("aatype") + (size_t)T * K);
++  const bool hasProf = M.has("profile");
++  std::vector<float> prof = hasProf ? std::vector<float>(M.f("profile"), M.f("profile") + (size_t)T * K) : std::vector<float>();
++  for (int i = 0; i < T; ++i) if (asym[i] == 0) {
++    if (mol[i] != 0) throw std::runtime_error("soft sequence requires protein binder");
++    int mask = 0;
++    if (!(in >> mask) || (mask != 0 && mask != 1)) throw std::runtime_error("invalid soft mask");
++    double sum = 0;
++    float p[20];
++    for (int a = 0; a < 20; ++a) {
++      if (!(in >> p[a]) || !std::isfinite(p[a]) || p[a] < 0 || p[a] > 1) throw std::runtime_error("invalid soft probability");
++      sum += p[a];
++    }
++    if (std::abs(sum - 1.) > 2e-6) throw std::runtime_error("soft probabilities must sum to one");
++    if (mask) {
++      for (int c = 0; c < K; ++c) aat[(size_t)i * K + c] = 0.f;
++      for (int a = 0; a < 20; ++a) aat[(size_t)i * K + 2 + a] = p[a];
++      if (hasProf) {
++        for (int c = 0; c < K; ++c) prof[(size_t)i * K + c] = 0.f;
++        for (int a = 0; a < 20; ++a) prof[(size_t)i * K + 2 + a] = p[a];
++      }
++    }
++  }
++  std::string extra; if (in >> extra) throw std::runtime_error("trailing soft sequence data");
++  EF2_SOFT_AATYPE = upload(aat.data(), aat.size());
++  if (hasProf) EF2_SOFT_PROFILE = upload(prof.data(), prof.size());
++}
+ static LF_TLS bool saveEmbeddings = false, embeddingsOnly = false;
+ struct Opts { std::string dir, oracle, out; uint64_t seed; SamplerSettings sampler; bool profile; bool stepsGiven = false;
+               int passes = 0; InferenceOptions options; bool savePlm = false; bool seedGiven = false;     // (--passes=N: the trunk's passes; 0 defaults to RUN_DEFAULT_PASSES=21 on released Parcae models, or meta/loops + 1 on experimental models and --oracle)
+-              int samples = 1; };   // (--samples=N: diffusion samples from the one trunk, foldInput)
++              int samples = 1; std::string softSeq; };   // (--samples=N: diffusion samples from the one trunk, foldInput)
+ // --frames=DIR: the trunk's contact map (contacts-00-of-01.u8, a byte a pair) and every sampler step's
+ // prediction (frame-SSSS-NNNN.pdb), written through common.cuh's AsyncTap so the fold does not wait for them
+ static std::string FRAMES_DIR;
+@@ -330,9 +376,11 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
+     checkOracle("lm pair", lmZ, (size_t)T * T * e.pair, "o/lm_z");
+   }
+   int A = (int)M.meta("meta/atoms"), Si = (int)M.meta("meta/singleInputs");
++  if (!warm) phLoadEf2Soft(o.softSeq); else phClearEf2Soft();
+   float* sInputs = dalloc((size_t)T * Si);
+   t0 = std::chrono::steady_clock::now();
+   inputsEmbedder(T, A, sInputs, Si, check);
++  phClearEf2Soft();
+   CK(cudaStreamSynchronize(STREAM));
+   say("inputs embedder %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+   if (check) checkOracle("s_inputs", sInputs, (size_t)T * Si, "o/s_inputs");
+@@ -640,7 +688,7 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
+     if (mg::RANK == 0) {
+       std::string nm = confidenceStem(out) + "_sample" + std::to_string(k) + out.substr(confidenceStem(out).size());
+       std::vector<float> bk(A); for (int a = 0; a < A; ++a) bk[a] = 100.f * c.plddtAtom[a];
+-      try { writeStructure(o.dir, nm, k ? moreCoords[k - 1] : coords, bk, T); writeConfidences(nm, T, c, contacts); }
++      try { writeStructure(o.dir, nm, k ? moreCoords[k - 1] : coords, bk, T); writeConfidences(nm, o.dir + "/pdb.template", T, c, contacts); }
+       catch (const std::exception& e) { fprintf(stderr, "Error: %s\n", e.what()); lfExit(1); }
+     }
+     if (k == 0 || rankScore(c) > rankScore(conf)) { conf = std::move(c); best = k; }
+@@ -676,8 +724,15 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
+   say("mean pLDDT %.2f  pTM %.4f", 100 * conf.meanPlddt, conf.ptm);
+   if (chains) say("  ipTM %.4f", conf.iptm);
+   say("\n");
+-  try { if (!warm) { writeStructure(o.dir, out, coords, bf, T); writeConfidences(out, T, conf, contacts); } }   // (a structure it cannot write: named, and the job ends - #6)
+-  catch (const std::exception& e) { fprintf(stderr, "Error: %s\n", e.what()); lfExit(1); }
++  try {
++    if (!warm) {
++      writeStructure(o.dir, out, coords, bf, T);
++      writeConfidences(out, o.dir + "/pdb.template", T, conf, contacts);
++    }
++  } catch (const std::exception& e) {
++    fprintf(stderr, "Error: %s\n", e.what());
++    lfExit(1);
++  }
+   say("-> %s\n", out.c_str());
+   // everything given back, so a warm-up leaves the real fold the card it had
+   CK(cudaStreamSynchronize(STREAM));
+@@ -704,7 +759,7 @@ static int foldMain(int argc, char** argv) {
+   // the big-input paths when SHORT_PAIR_TIMES x the f32 pair does not fit the room (af3's common.cuh, shortPair)
+   SHORT_PAIR_TIMES = 18;
+   bool savePlm = false;
+-  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb"; uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
++  std::string weights, foldBundle, esmcBundle, oracle, out = "fold.pdb", softSeq; uint64_t seed = 0; SamplerSettings sampler; bool waitInput = false, waitForever = false, profile = false, stepsGiven = false; std::string warmShape, serveDir; int passes = 0; bool defaults = false; bool seedGiven = false; int samples = 1;
+   // one precision path; --f32 is the float32 reference path the oracles hold to 1e-6, for the gates
+   { bool ex = false;   // (--f32: the float32 reference path; processSettings turns --exact into it and drops --fast)
+     for (int i = 2; i < argc; ++i) ex |= !strcmp(argv[i], "--f32");
+@@ -717,6 +772,8 @@ static int foldMain(int argc, char** argv) {
+     else if (!strcmp(argv[i], "--save-embeddings")) saveEmbeddings = true;
+     else if (!strcmp(argv[i], "--embeddings-only")) saveEmbeddings = embeddingsOnly = true;
+     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
++    else if (!strncmp(argv[i], "--soft-sequence=", 16)) softSeq = argv[i] + 16;
++    else if (!strncmp(argv[i], "--soft-seq=", 11)) softSeq = argv[i] + 11;
+     else if (!strcmp(argv[i], "--f32")) {}   // (above)
+     else if (!strcmp(argv[i], "--wait-input")) waitInput = true;     // start up while the input is still being exported
+     else if (!strcmp(argv[i], "--wait-input=0")) waitInput = waitForever = true;   // ...with no timeout (the standalone mode: its own featuriser)
+@@ -794,7 +851,7 @@ static int foldMain(int argc, char** argv) {
+     fprintf(stderr, "--save-plm-embeddings requires one local ESMFold2 job\n");
+     return 1;
+   }
+-  Opts o{argv[1], oracle, out, seed, sampler, profile, stepsGiven, passes, options, savePlm, seedGiven, samples};
++  Opts o{argv[1], oracle, out, seed, sampler, profile, stepsGiven, passes, options, savePlm, seedGiven, samples, softSeq};
+   // The warm-up runs WHILE the weights go up (0.24 s for 2.9 GB, the GPU otherwise idle): its kernels
+   // read a copy still arriving, so its answers are garbage, and everything derived from the weights
+   // is forgotten after it. The warm fold needs only the shapes - it loads every kernel module and
+@@ -857,6 +914,8 @@ static int foldMain(int argc, char** argv) {
+       bool jobDefaults = false, jobPasses = false;
+       for (auto& f : flags) {
+         if (!f.compare(0, 6, "--out=")) j.out = f.substr(6);
++        else if (!f.compare(0, 16, "--soft-sequence=")) j.softSeq = f.substr(16);
++        else if (!f.compare(0, 11, "--soft-seq=")) j.softSeq = f.substr(11);
+         else if (!f.compare(0, 7, "--seed=")) { if (!lf::seedFlag(f.c_str() + 7, j.seed)) return 1; j.seedGiven = true; }
+         else if (!f.compare(0, 8, "--steps=")) { j.sampler.steps = atoi(f.c_str() + 8); j.stepsGiven = true; }
+         else if (!f.compare(0, 10, "--samples=")) { if (!samplesFlag(f.c_str() + 10, j.samples)) return 1; }
+diff --git a/grad/README.md b/grad/README.md
+index beac1ee..be23857 100644
+--- a/grad/README.md
++++ b/grad/README.md
+@@ -6,6 +6,24 @@ the backward pass into every weight and every input, on float32 master weights,
+ block's forward just before its backward. The inference ports are untouched: nothing under `af2/`, `af3/`, `ef2/`, ...
+ includes `grad/`.
+ 
++### Recycle gradients in the design workers
++
++With `--recycles=1`, `design_server` and `ef2_design_server` run two forward passes and by default
++differentiate through both. Add `--detach-recycle-state` to treat the state entering the final pass as
++constant during backpropagation. The final pass still differentiates its direct sequence inputs.
++The flag also supports larger recycle counts and has no effect with zero recycles.
++`--describe` reports the selected gradient policy.
++
++To check a worker on a prepared numerical fixture, run
++`python grad/test_recycle_state.py WORKER SEQUENCE.npy --bundle=... --input=...`
++with the same additional native flags used to prepare the fixture, including the ESM-C bundle and bin
++centers when required. The check compares forward losses and sequence gradients at zero, one, and two recycles.
++Run this strict numerical check in FP32. On an A100 with a synthetic 24-token input, the one-recycle
++detached sequence derivative matched a fixed-state finite difference for AF3, Boltz2, Chai1, OpenBind0,
++OpenDDE, ESMFold2 and ESMFold2-Fast. ESMFold2 and ESMFold2-Fast also passed the BF16 CUDA graph
++repeat check. The other five missed the strict absolute gradient repeat tolerance (1e-5) in BF16.
++These checks cover numerical behavior on that fixture. End-to-end design success is unmeasured.
++
+ On top of that graph sit training programs for the AlphaFold 3 lineage, each following one published training
+ recipe (OpenFold3, Boltz-2, Protenix, Mol-1, RoseTTAFold3), read from that project's own training code.
+ 
+diff --git a/grad/af3.cuh b/grad/af3.cuh
+index f344dec..c9ae831 100644
+--- a/grad/af3.cuh
++++ b/grad/af3.cuh
+@@ -15,6 +15,7 @@
+ 
+ namespace grad {
+ namespace af3 {
++inline bool COMPACT_DESIGN_ACTIVATIONS = false;
+ 
+ struct Dialect {
+   bool swapTransposedBias = false, divideByLength = false;
+@@ -99,19 +100,34 @@ inline void gtBackwardChunked(GatedTransition& t, const GtSave& s, const PD* dou
+ // BF16: the normalised input and the hidden layer kept in bf16, every GEMM on bf16 operands
+ #ifndef GRAD_F64
+ inline GtSave gtForwardBf(const GatedTransition& t, const real* x, real* out, size_t rows, real beta) {
+-  GtSave s; s.rows = rows;
++  GtSave s; s.rows = rows; s.bf = true;
++  if (!WEIGHT_GRADS && COMPACT_DESIGN_ACTIVATIONS) {
++    // Sequence design needs input derivatives only. The linear inputs xb/g
++    // are used solely for weight derivatives, so keep them in scratch.
++    bf* hb = bfGet(rows * 2 * t.F); s.hb = hb;
++    s.ln.x = x; s.ln.mean = ARENA.get(rows); s.ln.rstd = ARENA.get(rows);
++    if (t.ln.saveBf) { s.ln.xb = bfGet(rows * t.C); s.ln.x = nullptr; }
++    Scratch scratch;
++    bf* xb = bfGet(rows * t.C); auto ln = lnForward(t.ln, x, xb, rows);
++    GK(cudaMemcpyAsync(s.ln.mean, ln.mean, rows*sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaMemcpyAsync(s.ln.rstd, ln.rstd, rows*sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.ln.xb), ln.xb, rows*t.C*sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    linearFwdBf(t.t1, xb, hb, rows);
++    bf* g = bfGet(rows * t.F); swigluBf(hb, g, rows, t.F);
++    linearFwdBf(t.t2, g, out, rows, beta);
++    return s;
++  }
+   bf* xb = bfGet(rows * t.C);
+   s.ln = lnForward(t.ln, x, xb, rows);
+   bf* hb = bfGet(rows * 2 * t.F);
+   linearFwdBf(t.t1, xb, hb, rows);
+   s.xb = xb; s.hb = hb;
+-  bf* g = bfGet(rows * t.F);   // (kept for t2's weight gradient: recomputing it was 0.25 ms of AF3's backward)
++  bf* g = bfGet(rows * t.F);
+   swigluBf(hb, g, rows, t.F);
+   s.gb = g;
+   linearFwdBf(t.t2, g, out, rows, beta);
+   return s;
+ }
+-// (PD: the running gradient's type - real, or bf16 where BF16 mode keeps the pair track's gradient so)
+ template <class PD>
+ inline void gtBackwardBf(GatedTransition& t, const GtSave& s, const PD* dout, PD* dx) {
+   Scratch scratch;
+@@ -152,7 +168,7 @@ inline void gtBackward(GatedTransition& t, const GtSave& s, const bf* dout, bf*
+ inline void gtBackward(GatedTransition& t, const GtSave& s, const real* dout, real* dx) {
+   if (s.x) { gtBackwardChunked(t, s, dout, dx); return; }
+ #ifndef GRAD_F64
+-  if (s.xb) { gtBackwardBf(t, s, dout, dx); return; }
++  if (s.bf || s.xb) { gtBackwardBf(t, s, dout, dx); return; }
+ #endif
+   Scratch scratch;
+   size_t rows = s.rows;
+@@ -540,20 +556,21 @@ struct PairformerSave {
+ inline void forEachParam(Pairformer& b, const std::string& pre, int Cz, int Cs, int Hp, int Dp, int Hs, int Ds,
+                          int pairFactor, int singleFactor, bool gridBiases, bool hasSingle,
+                          const std::function<void(const std::string&, Param&, size_t)>& f, bool hasGrid = true,
+-                         bool parallel = false, const std::string& sep = ".") {
++                         bool parallel = false, const std::string& sep = ".", int triI = 0) {
+   auto ln = [&](const std::string& n, LayerNorm& l, int C) { l.C = C; f(n + "Scale", l.g, C); f(n + "Offset", l.b, C); };
+   auto lin = [&](const std::string& n, Linear& l, int K, int N, bool trans = false, bool bias = false) {
+     l.K = K; l.N = N; l.trans = trans; l.hasBias = bias; l.w.fanIn = K; f(n, l.w, (size_t)K * N);
+   };
+   b.hasSingle = hasSingle; b.hasGrid = hasGrid; b.parallel = parallel;
++  const int Ti = triI > 0 ? triI : Cz;
+   for (auto* t : {&b.triOut, &b.triIn}) {
+     std::string n = pre + (t == &b.triOut ? sep + "triangleMultiplicationOutgoing" : sep + "triangleMultiplicationIncoming");
+-    t->C = Cz; t->I = Cz; t->outgoing = t == &b.triOut; t->interleaved = true;
++    t->C = Cz; t->I = Ti; t->outgoing = t == &b.triOut; t->interleaved = true;
+     ln(n + sep + "leftNormInput", t->lnIn, Cz);
+-    ln(n + sep + "centerNorm", t->lnCenter, Cz);
+-    lin(n + sep + "projection", t->proj, Cz, 2 * Cz);
+-    lin(n + sep + "gate", t->gate, Cz, 2 * Cz);
+-    lin(n + sep + "outputProjection", t->out, Cz, Cz);
++    ln(n + sep + "centerNorm", t->lnCenter, Ti);
++    lin(n + sep + "projection", t->proj, Cz, 2 * Ti);
++    lin(n + sep + "gate", t->gate, Cz, 2 * Ti);
++    lin(n + sep + "outputProjection", t->out, Ti, Cz);
+     lin(n + sep + "gatingLinear", t->gating, Cz, Cz);
+   }
+   for (auto* g : {&b.grid1, &b.grid2}) {
+diff --git a/grad/af3embed.cuh b/grad/af3embed.cuh
+index eef34e1..357ea48 100644
+--- a/grad/af3embed.cuh
++++ b/grad/af3embed.cuh
+@@ -15,18 +15,31 @@ namespace grad {
+ namespace af3 {
+ 
+ // [aatype one-hot 31 | profile 31 | deletion mean | atom features P]
++// target_feat: [aatype one-hot 31 | profile 31 | deletion mean | atom features P], 63 + P columns - and under targetDnClass
++// (Protenix-2, Mol-1, OpenDDE) 63 + P + 2: on a DNA token the unknown's (class 30) restype and profile entries MOVE to the
++// two trailing columns, which the trunk's joined DN rows read. `isDna` is null for the plain layout. Mirrors targetFeatK in
++// af3/src/atom.cuh, so the design worker and the predictor build the same features.
+ __global__ void targetFeatCatK(const int* aatype, const real* profile, const real* delMean, const real* atom, real* out,
+-                               int n, int P) {
+-  const int W = 63 + P;
++                               int n, int P, const int* isDna = nullptr) {
++  const int W = 63 + P + (isDna ? 2 : 0);
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t >= (size_t)n * W) return;
+   int i = t / W, c = t % W;
+-  out[t] = c < 31 ? (aatype[i] == c ? (real)1 : 0) : c < 62 ? profile[i * 31 + c - 31] : c == 62 ? delMean[i] : atom[(size_t)i * P + c - 63];
++  const bool dna = isDna && isDna[i];
++  real v;
++  if (c < 31) v = aatype[i] == c && !(dna && c == 30) ? (real)1 : (real)0;
++  else if (c < 62) v = dna && c == 61 ? (real)0 : profile[i * 31 + c - 31];
++  else if (c == 62) v = delMean[i];
++  else if (c < 63 + P) v = atom[(size_t)i * P + c - 63];
++  else if (c == 63 + P) v = dna && aatype[i] == 30 ? (real)1 : (real)0;
++  else v = dna ? profile[i * 31 + 30] : (real)0;
++  out[t] = v;
+ }
+-__global__ void targetFeatAtomBwdK(const real* d, real* datom, int n, int P) {
++// (d is the gradient of the whole target_feat, `W` columns wide: the atom columns sit after the 63 leading ones)
++__global__ void targetFeatAtomBwdK(const real* d, real* datom, int n, int P, int W) {
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t >= (size_t)n * P) return;
+-  datom[t] = d[(t / P) * (63 + P) + 63 + t % P];
++  datom[t] = d[(t / P) * W + 63 + t % P];
+ }
+ // boltz2's atom-only target_feat: the encoder's 384 columns plus six summed token terms (af3's targetFeatSumK) -
+ // the residue type, the profile and mean deletion, the molecule type, the method (x-ray), the modified flag, and Boltz's
+@@ -130,7 +143,7 @@ __global__ void dnaUnknownSumK(const real* d, const int* aatype, const int* isDn
+   for (int t = 0; t < tokens; ++t) if (isDna && isDna[t] && aatype[t] == 30) acc += d[(size_t)t * C + c];
+   g[c] += acc;
+ }
+-struct TargetFeat { DiffEncoder enc; bool atomOnly = false, chai = false; AtomSum sum; ChaiToken ct; TokenFlags flags{}; };
++struct TargetFeat { DiffEncoder enc; bool atomOnly = false, chai = false; bool dnClass = false; AtomSum sum; ChaiToken ct; TokenFlags flags{}; };
+ struct TargetFeatSave { EncSave es; real *atom, *oh, *cat; const int* aatype; const real *profile, *delMean, *esm; };
+ // boltz2's six tables, under targetFeat.encoder.targetFeatSum.
+ inline void forEachParam(AtomSum& a, int C, int methods, bool dn, const std::function<void(const std::string&, Param&, size_t)>& f) {
+@@ -168,7 +181,9 @@ inline TargetFeatSave targetFeatForward(TargetFeat& m, const AtomBatch& b, const
+       m.sum.method.w, m.sum.mod.w, m.sum.dn ? m.sum.dnRes.w : nullptr, m.sum.dn ? m.sum.dnProf.w : nullptr, n, P);
+     return s;
+   }
+-  targetFeatCatK<<<blocks((size_t)n * (63 + P)), 256, 0, STREAM>>>(aatype, profile, delMean, s.atom, out, n, P);
++  const int* dnFlag = m.dnClass ? m.flags.isDna : nullptr;
++  if (m.dnClass && !dnFlag) throw std::runtime_error("a 449-wide target_feat reads batch.isDna, which this input does not carry");
++  targetFeatCatK<<<blocks((size_t)n * (63 + P + (dnFlag ? 2 : 0))), 256, 0, STREAM>>>(aatype, profile, delMean, s.atom, out, n, P, dnFlag);
+   return s;
+ }
+ inline void targetFeatBackward(TargetFeat& m, const AtomBatch& b, const TargetFeatSave& s, const real* dout,
+@@ -195,7 +210,7 @@ inline void targetFeatBackward(TargetFeat& m, const AtomBatch& b, const TargetFe
+       m.sum.mod.g, m.sum.dn ? m.sum.dnRes.g : nullptr, m.sum.dn ? m.sum.dnProf.g : nullptr, n, P);
+     mmAT(s.profile, dout, m.sum.prof.g, n, 31, P);                       // (rows 0..30: the profile)
+     mmAT(s.delMean, dout, m.sum.prof.g + (size_t)31 * P, n, 1, P);      // (row 31: the mean deletion)
+-  } else targetFeatAtomBwdK<<<blocks((size_t)n * P), 256, 0, STREAM>>>(dout, datom, n, P);
++  } else targetFeatAtomBwdK<<<blocks((size_t)n * P), 256, 0, STREAM>>>(dout, datom, n, P, 63 + P + (m.dnClass ? 2 : 0));
+   encBackward(m.enc, b, s.es, nullptr, nullptr, datom, ARENA.zeros(Rq * C), ARENA.zeros(rows * Cp), ARENA.zeros(Rq * C),
+               nullptr, nullptr, nullptr);
+ }
+diff --git a/grad/af3tmpl.cuh b/grad/af3tmpl.cuh
+index d7228eb..f87d5b3 100644
+--- a/grad/af3tmpl.cuh
++++ b/grad/af3tmpl.cuh
+@@ -28,7 +28,7 @@ struct TemplateEmbedder {
+ // every parameter under "trunk.template.", the port's names; has(name) asks the bundle
+ inline void forEachParam(TemplateEmbedder& m, int Cq, int Ct, int width, int bins, int nb, int Hp, int Dp, int pairFactor,
+                          bool gridBiases, bool parallel, const std::function<bool(const std::string&)>& has,
+-                         const std::function<void(const std::string&, Param&, size_t)>& f) {
++                         const std::function<void(const std::string&, Param&, size_t)>& f, int triI = 0) {
+   const std::string P = "trunk.template.";
+   m.Cq = Cq; m.Ct = Ct; m.width = width; m.bins = bins;
+   auto lin = [&](const std::string& n, Linear& l, int K, int N) { l.K = K; l.N = N; l.hasBias = false; l.w.fanIn = K; f(P + n, l.w, (size_t)K * N); };
+@@ -50,7 +50,7 @@ inline void forEachParam(TemplateEmbedder& m, int Cq, int Ct, int width, int bin
+   m.blocks.resize(nb);
+   for (int b = 0; b < nb; ++b)
+     forEachParam(m.blocks[b], P + "blocks." + std::to_string(b), Ct, 0, Hp, Dp, 0, 0, pairFactor, 0, gridBiases, false, f, true,
+-                 parallel, ".");
++                 parallel, ".", triI);
+   m.outLn.C = Ct; f(P + "outputLayerNormScale", m.outLn.g, Ct); f(P + "outputLayerNormOffset", m.outLn.b, Ct);
+   lin("outputLinear", m.outLin, Ct, Cq);
+ }
+@@ -145,8 +145,13 @@ inline void templateInput(TemplateEmbedder& m, const TemplateSlot& k, const real
+   if (k.bin) tmplGeometryK<<<blocks(PC), 256, 0, STREAM>>>(act, k.bin, k.pb, k.uv, k.bb, m.w0.w, m.w1.w, m.w4.w, m.w5.w, m.w6.w,
+                                                          m.w7.w, pairs, m.Ct);
+ }
+-inline void tmplStackForward(TemplateEmbedder& m, real* z, const real* pairMask, int n) {
+-  for (auto& b : m.blocks) {
++inline 
++bool DIAGNOSE_NO_TEMPLATE_STACK = false;
++inline
++void tmplStackForward(TemplateEmbedder& m, real* z, const real* pairMask, int n) {
++  
++if (DIAGNOSE_NO_TEMPLATE_STACK) return;
++for (auto& b : m.blocks) {
+     Scratch sc;
+     pairformerForward(b, m.d, z, nullptr, pairMask, pairMask, nullptr, nullptr, z, nullptr, n);
+   }
+@@ -156,7 +161,9 @@ inline TemplateSave templateForward(TemplateEmbedder& m, const std::vector<Templ
+                                     const real* pair, const real* pairMask, int n, real* out) {
+   TemplateSave s{}; s.n = n; s.templates = templates;
+   const size_t pairs = (size_t)n * n, PC = pairs * m.Ct;
+-  s.qn = ARENA.get(pairs * m.Cq); s.lq = lnForward(m.qln, pair, s.qn, pairs);
++  
++const real* qin = ((const real*)out == pair) ? cloneR(pair, pairs * m.Cq) : pair;
++s.qn = ARENA.get(pairs * m.Cq); s.lq = lnForward(m.qln, qin, s.qn, pairs);
+   s.query = ARENA.get(PC); m.query.forward(s.qn, s.query, pairs);
+   s.summed = ARENA.zeros(PC);
+   s.ins.assign(slots.size(), nullptr); s.outs.assign(slots.size(), nullptr); s.lo.assign(slots.size(), LnSave{});
+@@ -198,12 +205,14 @@ inline void templateBackward(TemplateEmbedder& m, const std::vector<TemplateSlot
+     real* da = ARENA.get(PC); lnBackward(m.outLn, s.lo[k], dy, da, pairs, false);
+     real* dIn = m.outer ? cloneR(da, PC) : nullptr;              // (boltz2: the stack's input reads the residual too)
+     // the stack, replayed block by block from its input
+-    std::vector<real*> ins(m.blocks.size());
+-    for (size_t b = 0; b < m.blocks.size(); ++b) {
++    
++const size_t nb = DIAGNOSE_NO_TEMPLATE_STACK ? 0 : m.blocks.size();
++std::vector<real*> ins(nb);
++    for (size_t b = 0; b < nb; ++b) {
+       ins[b] = b == 0 ? s.ins[k] : cloneR(ins[b - 1], PC);
+       if (b > 0) { Scratch t; pairformerForward(m.blocks[b - 1], m.d, ins[b], nullptr, pairMask, pairMask, nullptr, nullptr, ins[b], nullptr, n); }
+     }
+-    for (size_t b = m.blocks.size(); b-- > 0;) {
++    for (size_t b = nb; b-- > 0;) {
+       Scratch t;
+       real* po = ARENA.get(PC);
+       auto bs = pairformerForward(m.blocks[b], m.d, ins[b], nullptr, pairMask, pairMask, nullptr, nullptr, po, nullptr, n);
+@@ -212,6 +221,7 @@ inline void templateBackward(TemplateEmbedder& m, const std::vector<TemplateSlot
+     if (dIn) add(da, dIn, PC);
+     // the slot's features
+     add(dq, da, PC);
++    if (WEIGHT_GRADS) {
+     if (m.hasFeatBias) colSum(m.featBias.g, da, pairs, m.Ct);
+     if (m.fused) {
+       m.aProj.backward(slots[k].dense, da, nullptr, pairs);
+@@ -224,6 +234,7 @@ inline void templateBackward(TemplateEmbedder& m, const std::vector<TemplateSlot
+         tmplGeometryBwdK<<<blocks((size_t)(m.bins + 5) * m.Ct), 256, 0, STREAM>>>(da, slots[k].bin, slots[k].pb, slots[k].uv,
+           slots[k].bb, m.w0.g, m.w1.g, m.w4.g, m.w5.g, m.w6.g, m.w7.g, pairs, m.Ct, m.bins);
+     }
++    }
+   }
+   real* dqn = ARENA.get(pairs * m.Cq); m.query.backward(s.qn, dq, dqn, pairs);
+   lnBackward(m.qln, s.lq, dqn, dpair, pairs, true);
+diff --git a/grad/core.cuh b/grad/core.cuh
+index 9512a93..f1a1c06 100644
+--- a/grad/core.cuh
++++ b/grad/core.cuh
+@@ -39,6 +39,7 @@ typedef float real;
+ // BF16: float32 storage, every float GEMM on the bf16 tensor cores (cuBLAS rounds the operands, float32
+ // accumulation) and the flash attention on bf16 mma - the precision a bf16 training run computes in. Off by default.
+ inline bool BF16 = false;
++inline bool WEIGHT_GRADS = true;
+ inline cublasStatus_t xgemm(cublasHandle_t h, cublasOperation_t a, cublasOperation_t b, int m, int n, int k,
+                             const float* al, const float* A, int la, const float* B, int lb, const float* be, float* C, int lc) {
+   if (BF16)
+diff --git a/grad/ef2trunk.cuh b/grad/ef2trunk.cuh
+index e819068..dd28d16 100644
+--- a/grad/ef2trunk.cuh
++++ b/grad/ef2trunk.cuh
+@@ -414,7 +414,7 @@ __global__ void scaleRowsK(real* x, const real* a, size_t rows, int C) {   // x[
+ }
+ // dout -> every parameter; dzi added; dlmZ and dz0 added when not null
+ inline void trunkBackward(Trunk& t, const TrunkRun& r, const real* zi, const real* lmZ, const real* dout, real* dzi,
+-                          real* dlmZ, real* dz0) {
++                          real* dlmZ, real* dz0, bool detachRecycleState = false) {
+   Scratch scratch;
+   const int n = r.n, C = t.C; size_t rows = (size_t)n * n, P = rows * C;
+   real* dz = cloneR(dout, P);
+@@ -422,7 +422,8 @@ inline void trunkBackward(Trunk& t, const TrunkRun& r, const real* zi, const rea
+     stackBackward(t.coda, r.zRead, dz, r.mask, n, C);
+     real* d = ARENA.get(P); t.readout.backward(r.zLast, dz, d, rows); dz = d;
+   }
+-  for (int l = r.loops; l-- > 0;) {
++  const int firstBackwardPass = detachRecycleState ? r.loops - 1 : 0;
++  for (int l = r.loops; l-- > firstBackwardPass;) {
+     stackBackward(t.blocks, r.zIn[l], dz, r.mask, n, C);       // dz: the blocks' input's
+     Scratch sc;
+     real *xn = ARENA.get(P), *dxn = ARENA.get(P);
+@@ -445,7 +446,7 @@ inline void trunkBackward(Trunk& t, const TrunkRun& r, const real* zi, const rea
+       lnBackward(t.recNorm, ls, dxn, dz, rows, false);
+     }
+   }
+-  if (dz0) add(dz0, dz, P);
++  if (dz0 && firstBackwardPass == 0) add(dz0, dz, P);
+ }
+ 
+ // ---------------------------------------------------------------- the distogram
+@@ -522,6 +523,15 @@ __global__ void colsK(const real* x, int ld, real* out, size_t rows, int C) {
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t < rows * C) out[t] = x[(t / C) * ld + t % C];
+ }
++
++__global__ void inputsTailBwdK(const real* dsIn, real* daatype, real* dprofile, int T, int Ct, int K) {
++  const int Si = Ct + 2 * K + 1;
++  size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
++  if (t >= (size_t)T * K) return;
++  int token = (int)(t / K), f = (int)(t % K);
++  if (daatype) daatype[t] += dsIn[(size_t)token * Si + Ct + f];
++  if (dprofile) dprofile[t] += dsIn[(size_t)token * Si + Ct + K + f];
++}
+ inline InputsSave inputsForward(InputsEmbedder& e, const InputsBatch& b, real* sIn) {
+   InputsSave s{};
+   const int A = b.L.A; const size_t AC = (size_t)A * e.Ca, AT = (size_t)A * e.Ct;
+@@ -537,9 +547,17 @@ inline InputsSave inputsForward(InputsEmbedder& e, const InputsBatch& b, real* s
+   return s;
+ }
+ // dsIn [T, Si] -> every parameter (the tail is input; the features take no gradient)
+-inline void inputsBackward(InputsEmbedder& e, const InputsBatch& b, const InputsSave& s, const real* dsIn) {
++inline void inputsBackward(InputsEmbedder& e, const InputsBatch& b, const InputsSave& s, const real* dsIn
++,
++                           real* daatype = nullptr, real* dprofile = nullptr
++) {
+   Scratch sc;
+-  const int A = b.L.A; const size_t AC = (size_t)A * e.Ca, AT = (size_t)A * e.Ct;
++  const int A = b.L.A; const size_t AC = (size_t)A * e.Ca, AT = (size_t)A * e.Ct
++;
++  if (daatype || dprofile)
++    inputsTailBwdK<<<blocks((size_t)b.T * e.K), 256, 0, STREAM>>>(dsIn, daatype, b.profile ? dprofile : nullptr,
++                                                                 b.T, e.Ct, e.K)
++;
+   real* dp = ARENA.get((size_t)b.T * e.Ct);
+   colsK<<<blocks((size_t)b.T * e.Ct), 256, 0, STREAM>>>(dsIn, e.Si, dp, b.T, e.Ct);
+   real* dtok = ARENA.zeros(AT);
+@@ -603,15 +621,23 @@ inline void forEachParam(MsaEncoder& e, int Si, int Cm, int C, int H, int D, int
+     af3::forEachParam(k.pair, "msaEncoder/blocks/" + std::to_string(b), C, 0, 0, 0, 0, 0, pairFactor, 0, false, false, f, false, false, "/");
+   }
+ }
+-struct MsaBatch { const int* rows; const real* del; const real* mask; int S, T; };   // [S, T] each
++struct MsaBatch {
++  const int* rows; const real* del; const real* mask; int S, T;
++  const real* softQuery = nullptr;       // [T, 20], detached
++  const unsigned char* designMask = nullptr;
++};
+ struct MsaEncRun { std::vector<real*> ms, pairs; real* ones = nullptr; };
+ __global__ void msaEmbedK(const int* rows, const real* del, const real* mask, const real* E, const real* fromInputs, real* m,
+-                          size_t count, int T, int C) {
++                          size_t count, int T, int C, const real* query, const unsigned char* designMask) {
+   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+   if (t >= count * C) return;
+   int c = (int)(t % C); size_t row = t / C; int token = (int)(row % T);
+   real d = del[row];
+   real v = mask[row] > 0 ? E[(size_t)rows[row] * C + c] : (real)0;
++  if (query && row < (size_t)T && designMask[token] && mask[row] > 0) {
++    v = 0;
++    for (int a = 0; a < 20; ++a) v += query[token * 20 + a] * E[(a + 2) * C + c];
++  }
+   if (d > 0) v += E[(size_t)33 * C + c];
+   v += (real)1.57079632679489662 * atan(d / 3) * E[(size_t)34 * C + c];
+   m[t] = v + fromInputs[(size_t)token * C + c];
+@@ -663,7 +689,7 @@ inline void msaEncForward(MsaEncoder& e, const MsaBatch& b, MsaEncRun& r, const
+   {
+     Scratch sc;
+     real* fi = ARENA.get((size_t)b.T * Cm); e.project.forward(sIn, fi, b.T);
+-    msaEmbedK<<<blocks(R * Cm), 256, 0, STREAM>>>(b.rows, b.del, b.mask, e.embed.w, fi, r.ms[0], R, b.T, Cm);
++    msaEmbedK<<<blocks(R * Cm), 256, 0, STREAM>>>(b.rows, b.del, b.mask, e.embed.w, fi, r.ms[0], R, b.T, Cm, b.softQuery, b.designMask);
+   }
+   for (int k = 0; k < nb; ++k) {
+     r.pairs[k] = cloneR(z, P * C);
+@@ -673,7 +699,20 @@ inline void msaEncForward(MsaEncoder& e, const MsaBatch& b, MsaEncRun& r, const
+   }
+ }
+ // dz: the encoder's pair's gradient, replaced by z_init's; dsIn added
+-inline void msaEncBackward(MsaEncoder& e, const MsaBatch& b, const MsaEncRun& r, const real* sIn, real* dz, real* dsIn) {
++__global__ void msaQueryBackwardK(const unsigned char* designMask, const real* mask,
++                                  const real* dmsa, const real* embed, real* dquery, int tokens, int channels) {
++  int i = blockIdx.x * blockDim.x + threadIdx.x;
++  if (i >= tokens * 20) return;
++  int t = i / 20, a = i % 20;
++  real value = 0;
++  if (designMask[t] && mask[t] > 0) {
++    for (int c = 0; c < channels; ++c) value += dmsa[t * channels + c] * embed[(a + 2) * channels + c];
++  }
++  dquery[i] = value;
++}
++
++inline void msaEncBackward(MsaEncoder& e, const MsaBatch& b, const MsaEncRun& r, const real* sIn,
++                           real* dz, real* dsIn, real* dquery=nullptr) {
+   Scratch scratch;
+   const size_t R = (size_t)b.S * b.T, P = (size_t)b.T * b.T;
+   const int Cm = e.Cm, C = e.C, nb = (int)e.blocks.size();
+@@ -692,6 +731,7 @@ inline void msaEncBackward(MsaEncoder& e, const MsaBatch& b, const MsaEncRun& r,
+     opmBackward(bk.opm, s.opm, b.mask, dp, dm);
+     GK(cudaMemcpyAsync(dz, dp, P * C * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
+   }
++  if (dquery) msaQueryBackwardK<<<blocks((size_t)b.T * 20), 256, 0, STREAM>>>(b.designMask, b.mask, dm, e.embed.w, dquery, b.T, Cm);
+   if (e.embed.g) msaEmbedBwdK<<<blocks((size_t)35 * Cm), 256, 0, STREAM>>>(b.rows, b.del, b.mask, dm, e.embed.g, R, Cm);
+   real* dfi = ARENA.get((size_t)b.T * Cm);
+   sumRowsOverSK<<<blocks((size_t)b.T * Cm), 256, 0, STREAM>>>(dm, dfi, b.S, b.T, Cm);
+diff --git a/grad/ops.cuh b/grad/ops.cuh
+index 088b72b..b57f044 100644
+--- a/grad/ops.cuh
++++ b/grad/ops.cuh
+@@ -263,6 +263,7 @@ __global__ void lnBwdRegK(const X* __restrict__ x, const DY* __restrict__ dy, co
+ #ifndef GRAD_F64
+ __global__ void bfToFK(const bf* x, float* y, size_t n);
+ inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate);
++inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate);
+ // x from its bf16 copy (s.xb) and/or dy in bf16, where C is a multiple of 32 the register kernel covers
+ template <class DY, class DX = real>
+ inline bool lnBackwardBf(LayerNorm& ln, const LnSave& s, const DY* dy, DX* dx, size_t rows, bool accumulate) {
+@@ -274,7 +275,7 @@ inline bool lnBackwardBf(LayerNorm& ln, const LnSave& s, const DY* dy, DX* dx, s
+ #define LNREGB(N) case N: if (xb) lnBwdRegK<N, bf, DY, DX><<<gr, 256, sh, STREAM>>>(xb, dy, ln.g.w, nullptr, s.rstd, dx, ln.g.g, ln.b.g, rows, accumulate, LnPairBias{}, fg.fx(), fb.fx()); \
+                           else lnBwdRegK<N, real, DY, DX><<<gr, 256, sh, STREAM>>>(s.x, dy, ln.g.w, s.mean, s.rstd, dx, ln.g.g, ln.b.g, rows, accumulate, LnPairBias{}, fg.fx(), fb.fx()); \
+                           fg.finish(); fb.finish(); return true;
+-  switch (ln.C / 32) { LNREGB(1) LNREGB(2) LNREGB(3) LNREGB(4) LNREGB(5) LNREGB(6) LNREGB(7) LNREGB(8) LNREGB(10) LNREGB(12) LNREGB(14) default: break; }
++  switch (ln.C / 32) { LNREGB(1) LNREGB(2) LNREGB(3) LNREGB(4) LNREGB(5) LNREGB(6) LNREGB(7) LNREGB(8) LNREGB(10) LNREGB(12) LNREGB(14) LNREGB(16) default: break; }
+ #undef LNREGB
+   return false;
+ }
+@@ -291,11 +292,17 @@ inline void lnBackward(LayerNorm& ln, const LnSave& s, const bf* dy, real* dx, s
+   lnBackward(ln, f, t, dx, rows, accumulate);
+ }
+ // into a bf16 running gradient (BF16 mode's pair track)
++__global__ void fToBfAccK(const real* t, bf* dx, size_t n, bool accumulate) {
++  const size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
++  if (i < n) dx[i] = __float2bfloat16(accumulate ? __bfloat162float(dx[i]) + t[i] : t[i]);
++}
+ template <class DY>
+ inline void lnBackward(LayerNorm& ln, const LnSave& s, const DY* dy, bf* dx, size_t rows, bool accumulate) {
+   if (lnBackwardBf(ln, s, dy, dx, rows, accumulate)) return;
+-  fprintf(stderr, "lnBackward into bf16: C %d has no register kernel\n", ln.C);
+-  exit(1);
++  Scratch scratch;
++  real* t = ARENA.zeros(rows * ln.C);
++  lnBackward(ln, s, dy, t, rows, false);
++  fToBfAccK<<<blocks(rows * ln.C), 256, 0, STREAM>>>(t, dx, rows * ln.C, accumulate);
+ }
+ #endif
+ inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate) {
+diff --git a/grad/test_af3embed.cu b/grad/test_af3embed.cu
+index bfa4613..0d17735 100644
+--- a/grad/test_af3embed.cu
++++ b/grad/test_af3embed.cu
+@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
+   // chai-1's: its ESM2 rows, its declared bonds, its MSA's 41 columns (the port's chain hits)
+   g::real *esm = nullptr, *tfS = nullptr; int esmE = 0, outS = 0;
+   if (chai) {
+-    const float* ef = esmEmbeddings(n, esmE);
++    const float* ef = esmEmbeddings(n, esmE, "");
+     esm = devReal(ef, (size_t)n * esmE);
+     outS = tfm.ct.structure.N; GK(cudaMalloc(&tfS, (size_t)n * outS * sizeof(g::real)));
+     if (M.has("batch.declaredBondMatrix")) eb.declaredBonds = devReal(Fdev("batch.declaredBondMatrix"), nn);
+diff --git a/plm/esm2.cuh b/plm/esm2.cuh
+index 61efaa1..fcfc057 100644
+--- a/plm/esm2.cuh
++++ b/plm/esm2.cuh
+@@ -16,6 +16,21 @@
+ #include "../af3/src/common.cuh"
+ 
+ namespace esm2 {
++__device__ __forceinline__ float divideMath(float x, float y) {
++#ifdef PROTEINHUNTERS_ESM2_REFERENCE_MATH
++  return x / y;
++#else
++  return __fdividef(x, y);
++#endif
++}
++__device__ __forceinline__ float expMath(float x) {
++#ifdef PROTEINHUNTERS_ESM2_REFERENCE_MATH
++  return expf(x);
++#else
++  return __expf(x);
++#endif
++}
++
+ // a resident [in, out] int8 matrix (a blob's: a float32 scale per channel of `out` and per block of rows) expanded
+ // to float16 into columns [col0, col0 + out) of a [in, ld] matrix. A row a blockIdx.y and columns across the
+ // threads: per element there is no division left (the 64-bit ones of a flat index made this most of the
+@@ -36,10 +51,10 @@ __global__ void layerNormK(const float* x, float* y, int rows, int C, const floa
+   const float* xr = x + (size_t)row * C;
+   float s = 0; for (int c = lane; c < C; c += 32) s += xr[c];
+   for (int o = 16; o; o >>= 1) s += __shfl_xor_sync(~0u, s, o);
+-  float mean = __fdividef(s, (float)C), v = 0;
++  float mean = divideMath(s, (float)C), v = 0;
+   for (int c = lane; c < C; c += 32) { float d = xr[c] - mean; v += d * d; }
+   for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(~0u, v, o);
+-  float inv = rsqrtf(__fdividef(v, (float)C) + 1e-5f);
++  float inv = rsqrtf(divideMath(v, (float)C) + 1e-5f);
+   for (int c = lane; c < C; c += 32) y[(size_t)row * C + c] = (xr[c] - mean) * inv * scale[c] + offset[c];
+ }
+ __global__ void biasK(float* __restrict__ y, const float* __restrict__ b, size_t rows, int C) {
+@@ -148,7 +163,7 @@ __global__ void softmaxK(float* __restrict__ S, int rows, float scale) {
+     #pragma unroll
+     for (int k = 0; k < 4; ++k) {
+       int j = threadIdx.x + k * 256;
+-      if (j < rows) { float e = __expf(sv[k] - m); sv[k] = e; sum += e; }
++      if (j < rows) { float e = expMath(sv[k] - m); sv[k] = e; sum += e; }
+     }
+     #pragma unroll
+     for (int o = 16; o; o >>= 1) sum += __shfl_xor_sync(~0u, sum, o);
+@@ -159,7 +174,7 @@ __global__ void softmaxK(float* __restrict__ S, int rows, float scale) {
+       for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(~0u, v, o);
+       if (threadIdx.x == 0) red[0] = v; }
+     __syncthreads();
+-    float inv = __fdividef(1.f, red[0]);
++    float inv = divideMath(1.f, red[0]);
+     #pragma unroll
+     for (int k = 0; k < 4; ++k) {
+       int j = threadIdx.x + k * 256;
+@@ -176,14 +191,14 @@ __global__ void softmaxK(float* __restrict__ S, int rows, float scale) {
+     for (int o = 16; o; o >>= 1) v = fmaxf(v, __shfl_xor_sync(~0u, v, o)); if (threadIdx.x == 0) red[0] = v; }
+   __syncthreads(); m = red[0]; __syncthreads();
+   float sum = 0;
+-  for (int j = threadIdx.x; j < rows; j += blockDim.x) { float e = __expf(s[j] - m); s[j] = e; sum += e; }
++  for (int j = threadIdx.x; j < rows; j += blockDim.x) { float e = expMath(s[j] - m); s[j] = e; sum += e; }
+   for (int o = 16; o; o >>= 1) sum += __shfl_xor_sync(~0u, sum, o);
+   if ((threadIdx.x & 31) == 0) red[threadIdx.x / 32] = sum;
+   __syncthreads();
+   if (threadIdx.x < 32) { float v = threadIdx.x < blockDim.x / 32 ? red[threadIdx.x] : 0.f;
+     for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(~0u, v, o); if (threadIdx.x == 0) red[0] = v; }
+   __syncthreads();
+-  float inv = __fdividef(1.f, red[0]);
++  float inv = divideMath(1.f, red[0]);
+   for (int j = threadIdx.x; j < rows; j += blockDim.x) s[j] *= inv;
+ }
+ __global__ void toHalfRowsK(const float* __restrict__ x, __half* __restrict__ y, size_t n) {

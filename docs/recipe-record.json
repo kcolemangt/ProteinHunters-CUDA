@@ -1,0 +1,39 @@
+{
+  "purpose": "Which recipe is currently preferred for each design method, and how well established that is. Update an entry whenever a default or an opt-in setting changes, and add the evidence file. status is one of: default, opt-in, not-adopted, untested.",
+  "recipes": [
+    {
+      "id": "hallucination-default",
+      "method": "hallucination",
+      "status": "default",
+      "setting": "--hallucination-recipe panel-v1 with the 125-step staged search",
+      "checks": {"hallucination_steps": 125, "hallucination_optimizer": "sgd", "hallucination_recycles": 0},
+      "evidence": "docs/usage.md",
+      "note": "The shipped search. Per-designer start, scale and learning rate are in docs/usage.md."
+    },
+    {
+      "id": "hallucination-fast",
+      "method": "hallucination",
+      "status": "opt-in",
+      "setting": "--hallucination-steps 50",
+      "evidence": "docs/performance.md",
+      "note": "About 0.55 times the wall time. Yield is not shown to change, and esmfold2_fast needs checking before use. Not qualified as a default."
+    },
+    {
+      "id": "cycling-default",
+      "method": "cycling",
+      "status": "default",
+      "setting": "--workflow cycling (alias percent_x) with 8 cycles, drawing 8 MPNN sequences per cycle and refolding the top 2",
+      "checks": {"cycles": 8, "mpnn_samples": 2},
+      "evidence": "docs/usage.md",
+      "note": "In 144 paired OpenDDE-validated runs across all 6 open Gumbel models x 4 targets, cumulative passing cases rise monotonically across cycles 1-8 (4.9% to 76.4%, 789 accepted, 424.8 acc/GPU-h) and outperform gumbel in raw yield."
+    },
+    {
+      "id": "gumbel-start",
+      "method": "gumbel",
+      "status": "opt-in",
+      "setting": "--workflow gumbel",
+      "evidence": "docs/usage.md",
+      "note": "Works on 6 open models. Lower raw yield than cycling (-1.208/case, 95% CI [-2.174, -0.257]), but higher Foldseek/TMalign fold diversity (99/106 = 93.4% unique folds vs 74/110 = 67.3%, 83 gumbel-exclusive folds vs 13 shared in 152 pooled clusters). Kept opt-in as a complementary diversity start."
+    }
+  ]
+}

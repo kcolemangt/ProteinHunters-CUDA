@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/sokrypton/colabfold-cpp",
+  "commit": "d43043f3479a225be6f24b7018b703000a8d57c9",
+  "integration": "Vendored source with ProteinHunters-CUDA featurizer extensions and opt-in consumed-input snapshots; follows the colabfold-cuda submodule pin."
+}

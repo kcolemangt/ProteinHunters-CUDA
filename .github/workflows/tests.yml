@@ -1,0 +1,194 @@
+name: Python and source distribution
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[test]' build
+      - run: python -m ruff check src tests tools
+      - run: python -m ruff format --check src tests tools
+      - run: python -m pytest -q
+      - name: Build and verify fresh release artifacts
+        shell: bash
+        run: |
+          artifact_dir="$(mktemp -d "$RUNNER_TEMP/proteinhunters-dist.XXXXXX")"
+          python -m build --outdir "$artifact_dir"
+          python tools/check_release_artifacts.py "$artifact_dir"
+          echo "RELEASE_DIST=$artifact_dir" >> "$GITHUB_ENV"
+      - name: Install and test the source archive
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/proteinhunters-sdist"
+          tar -xzf "$RELEASE_DIST"/*.tar.gz -C "$RUNNER_TEMP/proteinhunters-sdist"
+          cd "$RUNNER_TEMP"/proteinhunters-sdist/*
+          python -m venv .venv
+          .venv/bin/python -m pip install '.[test]'
+          .venv/bin/python -m pytest -q
+          .venv/bin/proteinhunters-generate --help
+          .venv/bin/proteinhunters-predict --help
+          .venv/bin/proteinhunters-doctor --list-models
+          .venv/bin/python tools/prepare_native.py --fetch
+          .venv/bin/python tools/prepare_native.py
+          .venv/bin/python -m pytest -q
+
+  locked-install:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'uv>=0.9,<1'
+      - run: uv sync --locked --extra test --extra antibody
+      - name: Optional antibody system dependency
+        run: sudo apt-get update && sudo apt-get install -y hmmer
+      - run: uv run --locked --extra test --extra antibody python -m pytest -q -rs
+      - name: Restore and compile the bundled CPU featurizer
+        run: |
+          uv run --locked python tools/prepare_native.py --fetch
+          uv run --locked python tools/prepare_native.py
+          cd native/colabfold-cuda
+          g++ -std=c++17 -O2 -ffp-contract=off -pthread cpp/featurise/featurise.cpp -ldl -o "$RUNNER_TEMP/af3-featurise"
+
+  # Vary platforms, test order and runtime inputs to expose nondeterminism.
+  determinism:
+    name: determinism (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, macos-latest]
+        python: ['3.9', '3.12']
+        exclude:
+          # setup-python has no 3.9 build for arm64 macOS runners.
+          - os: macos-latest
+            python: '3.9'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[test,flake]'
+
+      - name: Order and parallelism
+        shell: bash
+        run: |
+          # pytest-randomly reshuffles and reseeds per test on every run, so
+          # five runs are five orders, not the same order five times.
+          for i in 1 2 3 4 5; do python -m pytest -q; done
+          python -m pytest -q -n auto
+
+      - name: Hash seed
+        shell: bash
+        run: |
+          for seed in 0 1 4099; do PYTHONHASHSEED=$seed python -m pytest -q; done
+
+      - name: Perturbed inputs
+        shell: bash
+        env:
+          PYTHONPATH: tools
+        run: |
+          # Each mode corrupts exactly one thing the suite is exposed to; see
+          # tools/perturb.py. The clock factor is a machine 50x slower than the
+          # runner, which is well past any load a runner actually sees.
+          PERTURB=clock CLOCK_FACTOR=50 python -m pytest -q -p perturb
+          PERTURB=rng     python -m pytest -q -p perturb
+          PERTURB=uuid    python -m pytest -q -p perturb
+          PERTURB=threads python -m pytest -q -p perturb
+
+      - name: Exposure report
+        shell: bash
+        env:
+          PYTHONPATH: tools
+          NONDET_OUT: nondet.json
+        run: |
+          # Not a gate: it prints which tests reach a nondeterministic
+          # primitive on THIS machine, so a new one is visible in the log.
+          python -m pytest -q -p no:randomly -p nondet_probe
+          python - <<'PY'
+          import json
+          d = {k: v for k, v in json.load(open("nondet.json")).items()
+               if k != "<import/collection>"}
+          print(f"tests reaching a nondeterministic primitive: {len(d)}")
+          for test, calls in sorted(d.items()):
+              print(f"  {test}: {', '.join(calls)}")
+          PY
+
+  # Check repeatability and independence from other tests.
+  isolation:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test,flake]'
+      - name: Each test twice in one process
+        shell: bash
+        run: |
+          # Isolation below proves no test needs another. This proves a test does
+          # not depend on being run once: anything it leaves in module state,
+          # a cache or a class attribute shows up on the second pass.
+          python -m pytest -q -p no:randomly --count=2
+      - name: Each test in its own interpreter
+        shell: bash
+        run: |
+          python -m pytest -q --collect-only | grep '::' > ids.txt
+          echo "collected $(wc -l < ids.txt) tests"
+          : > failures.txt
+          xargs -d '\n' -P 4 -I{} sh -c \
+            'python -m pytest "$1" -q >/dev/null 2>&1 || printf "%s\n" "$1" >> failures.txt' sh '{}' \
+            < ids.txt
+          if [ -s failures.txt ]; then
+            echo "tests that fail when run alone:"; cat failures.txt; exit 1
+          fi
+          echo "all pass in isolation"
+
+  # Exercise the declared dependency minimums.
+  floor:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - run: python -m pip install '.[test]'
+      - name: Downgrade to the declared minimums
+        run: |
+          # pytest too: the range is >=8,<10 and only 8.4 and 9.x had ever run,
+          # so the floor itself was an untested claim like numpy's was.
+          python -m pip install 'numpy==1.26.*' 'gemmi==0.7.*' 'pytest==8.0.0'
+          python -c "import pytest, numpy, gemmi; print(pytest.__version__, numpy.__version__, gemmi.__version__)"
+      - run: python -m pytest -q
+
+  # Exercise musl alongside glibc.
+  musl:
+    runs-on: ubuntu-22.04
+    container: python:3.12-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          apk add --no-cache git
+          python -m pip install '.[test,flake]'
+          ldd /bin/busybox | head -1
+      - name: Suite, shuffled
+        run: |
+          for i in 1 2 3; do python -m pytest -q; done
+      - name: Perturbed inputs
+        env:
+          PYTHONPATH: tools
+        run: |
+          PERTURB=clock CLOCK_FACTOR=50 python -m pytest -q -p perturb
+          PERTURB=rng     python -m pytest -q -p perturb
+          PERTURB=threads python -m pytest -q -p perturb

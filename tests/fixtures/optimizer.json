@@ -1,0 +1,102 @@
+{
+  "passed": true,
+  "reference_source_sha256": "09ab46d1b9b822ac361261be1fb6a36cc366d52123f46aea44735f36da112d86",
+  "cases": [
+    {
+      "key": "boltzdesign-sgd-False",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign",
+        "optimizer": "sgd",
+        "normalize": false,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 2.9802322387695312e-08
+    },
+    {
+      "key": "boltzdesign-sgd-True",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign",
+        "optimizer": "sgd",
+        "normalize": true,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 1.1920928955078125e-07
+    },
+    {
+      "key": "boltzdesign-adam-False",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign",
+        "optimizer": "adam",
+        "normalize": false,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 1.6689300537109375e-06
+    },
+    {
+      "key": "boltzdesign-adam-True",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign",
+        "optimizer": "adam",
+        "normalize": true,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 1.5497207641601562e-06
+    },
+    {
+      "key": "boltzdesign_ppi-sgd-False",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign_ppi",
+        "optimizer": "sgd",
+        "normalize": false,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 4.76837158203125e-07
+    },
+    {
+      "key": "boltzdesign_ppi-sgd-True",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign_ppi",
+        "optimizer": "sgd",
+        "normalize": true,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 3.5762786865234375e-07
+    },
+    {
+      "key": "boltzdesign_ppi-adam-False",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign_ppi",
+        "optimizer": "adam",
+        "normalize": false,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 2.6226043701171875e-06
+    },
+    {
+      "key": "boltzdesign_ppi-adam-True",
+      "args": {
+        "steps": 10,
+        "learning_rate": 0.2,
+        "schedule": "boltzdesign_ppi",
+        "optimizer": "adam",
+        "normalize": true,
+        "entropy_weight": 0.05
+      },
+      "max_parameter_error": 2.86102294921875e-06
+    }
+  ]
+}

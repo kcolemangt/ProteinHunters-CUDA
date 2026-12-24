@@ -1,0 +1,28 @@
+{
+  "name": "template-target",
+  "dialect": "alphafold3",
+  "version": 1,
+  "modelSeeds": [
+    7
+  ],
+  "sequences": [
+    {
+      "protein": {
+        "id": "A",
+        "sequence": "AAAAAA",
+        "unpairedMsa": "",
+        "pairedMsa": "",
+        "templates": []
+      }
+    },
+    {
+      "protein": {
+        "id": "B",
+        "sequence": "GGGGGGGG",
+        "unpairedMsa": "",
+        "pairedMsa": "",
+        "templates": []
+      }
+    }
+  ]
+}

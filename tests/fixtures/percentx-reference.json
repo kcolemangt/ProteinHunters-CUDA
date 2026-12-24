@@ -1,0 +1,305 @@
+{
+  "source_sha256": "7e10d73b2f9885b7c1245d1833b916c5bd38262f19b740372e81b7c4ae9866d6",
+  "cases": [
+    {
+      "seed": 7,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXXIXSMXXXAXXX"
+    },
+    {
+      "seed": 7,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXVSXXDXXXXXII"
+    },
+    {
+      "seed": 7,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXXIXSMXXXAXXX"
+    },
+    {
+      "seed": 7,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXVSXXDXXXXXII"
+    },
+    {
+      "seed": 7,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNNCNGGNNNANNN"
+    },
+    {
+      "seed": 7,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNTTNNANNNNNCC"
+    },
+    {
+      "seed": 7,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNNUNCCNNNANNN"
+    },
+    {
+      "seed": 7,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNGGNNANNNNNUU"
+    },
+    {
+      "seed": 17,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "IQXXXXXGXXDMXXXXXKXX"
+    },
+    {
+      "seed": 17,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "FXQXAAKKXDMMNLVXXXXX"
+    },
+    {
+      "seed": 17,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "IQXXXXXGXXDMXXXXXKXX"
+    },
+    {
+      "seed": 17,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "FXQXAAKKXDMMNLVXXXXX"
+    },
+    {
+      "seed": 17,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "CGNNNNNCNNAGNNNNNCNN"
+    },
+    {
+      "seed": 17,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "ANGNAACCNAGGGGTNNNNN"
+    },
+    {
+      "seed": 17,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "UCNNNNNUNNACNNNNNUNN"
+    },
+    {
+      "seed": 17,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "ANCNAAUUNACCCCGNNNNN"
+    },
+    {
+      "seed": 27,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXXXXIFTXEXXRXXXX"
+    },
+    {
+      "seed": 27,
+      "alphabet": "protein",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXEXXXXXAXHXXXXXX"
+    },
+    {
+      "seed": 27,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXXXXIFTXEXXRXXXX"
+    },
+    {
+      "seed": 27,
+      "alphabet": "antibody",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "XXEXXXXXAXHXXXXXX"
+    },
+    {
+      "seed": 27,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNNNNCCTNANNGNNNN"
+    },
+    {
+      "seed": 27,
+      "alphabet": "dna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNANNNNNANCNNNNNN"
+    },
+    {
+      "seed": 27,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": null,
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNNNNUUGNANNCNNNN"
+    },
+    {
+      "seed": 27,
+      "alphabet": "rna",
+      "minimum": 12,
+      "maximum": 20,
+      "percent": 70,
+      "percent_range": [
+        30,
+        85
+      ],
+      "design_index": 2,
+      "attempt": 1,
+      "sequence": "NNANNNNNANUNNNNNN"
+    }
+  ]
+}

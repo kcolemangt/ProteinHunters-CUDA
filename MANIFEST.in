@@ -1,0 +1,15 @@
+include AGENTS.md CLAUDE.md LICENSE README.md upstream.json uv.lock
+recursive-include licenses *.txt
+recursive-include skills *.md
+recursive-include docs *.md *.json *.png *.svg *.json.gz
+recursive-include tools *.py *.sh
+recursive-include native_overlay *
+recursive-include examples *.py *.json *.md *.fasta *.cif
+recursive-include tests *.py *.json *.csv *.pdb *.npz
+prune native
+prune internal
+prune build
+prune dist
+global-exclude *.pyc
+prune **/__pycache__
+prune **/.ipynb_checkpoints

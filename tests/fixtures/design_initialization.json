@@ -1,0 +1,116 @@
+{
+  "cases": [
+    {
+      "mode": "gumbel_softmax",
+      "scale": 0.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "gumbel_softmax-0.0-0"
+    },
+    {
+      "mode": "gumbel_softmax",
+      "scale": 0.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "gumbel_softmax-0.0-7"
+    },
+    {
+      "mode": "gumbel_softmax",
+      "scale": 2.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "gumbel_softmax-2.0-0"
+    },
+    {
+      "mode": "gumbel_softmax",
+      "scale": 2.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "gumbel_softmax-2.0-7"
+    },
+    {
+      "mode": "gaussian_softmax",
+      "scale": 0.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "gaussian_softmax-0.0-0"
+    },
+    {
+      "mode": "gaussian_softmax",
+      "scale": 0.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "gaussian_softmax-0.0-7"
+    },
+    {
+      "mode": "gaussian_softmax",
+      "scale": 2.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "gaussian_softmax-2.0-0"
+    },
+    {
+      "mode": "gaussian_softmax",
+      "scale": 2.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "gaussian_softmax-2.0-7"
+    },
+    {
+      "mode": "uniform",
+      "scale": 0.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "uniform-0.0-0"
+    },
+    {
+      "mode": "uniform",
+      "scale": 0.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "uniform-0.0-7"
+    },
+    {
+      "mode": "uniform",
+      "scale": 2.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "uniform-2.0-0"
+    },
+    {
+      "mode": "uniform",
+      "scale": 2.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "uniform-2.0-7"
+    },
+    {
+      "mode": "random_onehot",
+      "scale": 0.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "random_onehot-0.0-0"
+    },
+    {
+      "mode": "random_onehot",
+      "scale": 0.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "random_onehot-0.0-7"
+    },
+    {
+      "mode": "random_onehot",
+      "scale": 2.0,
+      "seed": 0,
+      "omit": "CP",
+      "case_id": "random_onehot-2.0-0"
+    },
+    {
+      "mode": "random_onehot",
+      "scale": 2.0,
+      "seed": 7,
+      "omit": "CP",
+      "case_id": "random_onehot-2.0-7"
+    }
+  ]
+}

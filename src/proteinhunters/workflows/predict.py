@@ -1,0 +1,891 @@
+"""Predict holo/apo structures from exported designs using resident native CUDA."""
+
+import argparse
+import contextlib
+import copy
+import hashlib
+import json
+import math
+import os
+import shutil
+import time
+import traceback
+from pathlib import Path
+
+import gemmi
+import numpy as np
+
+from proteinhunters import design_scores
+from proteinhunters.constraints import Requirements
+from proteinhunters.framework_template import framework_template, mask_template_entry
+from proteinhunters.gradients import (
+    CYCLIC_BOND_FEATURE,
+    CYCLIC_RELPOS_FEATURE,
+    EF2_FEATURE,
+)
+from proteinhunters.initialization import cdr_positions
+from proteinhunters.job_spec import binder_only_job, binder_strands
+from proteinhunters.layout import apply_defaults, unresolved_message
+from proteinhunters.metrics import (
+    binder_rg,
+    design_metric_record,
+    interface_pae_scores,
+    native_plddt,
+)
+from proteinhunters.model_catalog import MODELS
+from proteinhunters.native import NativeSession, sha256
+from proteinhunters.objectives import TargetPlan, score_contexts
+
+NATIVE_RECYCLES = {"boltz2": 3, "chai1": 3}
+
+BONDED_READERS = CYCLIC_BOND_FEATURE
+DEFAULT_VALIDATOR = "opendde"
+
+
+def read(path):
+    """Read a JSON artefact, transparently handling the `.gz` the dedup step leaves.
+
+    Retaining every cycle export is what makes a design re-scorable by a second assessor
+    without regenerating it. The storage pass gzips those exports, which silently broke
+    exactly that: `cycle_depth_reassess.py` failed on every job with
+    `prediction_input.json` missing, because only the `.gz` was on disk.
+    """
+    path = Path(path)
+    if path.is_file():
+        return json.loads(path.read_text())
+    packed = path.with_name(path.name + ".gz")
+    if packed.is_file():
+        import gzip
+
+        with gzip.open(packed, "rt") as handle:
+            return json.loads(handle.read())
+
+    return json.loads(path.read_text())
+
+
+def write(path, value):
+    Path(path).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def originating_model(config):
+    return config.get("model", config.get("recipe", {}).get("model"))
+
+
+def select_validation_model(designs, model, role):
+    """Pick a model for the whole invocation unless the user named one."""
+    if model is not None:
+        return "openbind0" if model == "openfold3" else model
+    if role != "self":
+        return DEFAULT_VALIDATOR
+    origins = {
+        originating_model(read(design / "configuration.json")) for design in designs
+    }
+    if not origins or None in origins:
+        raise ValueError("Every export must identify its originating model")
+    if len(origins) != 1:
+        raise ValueError("Run self-refolds separately for each originating model")
+    return origins.pop()
+
+
+def check_design(design, model, role):
+    job = read(design / "prediction_input.json")
+    config = read(design / "configuration.json")
+
+    strands = binder_strands(job)
+    entity = job["sequences"][0]
+    kind = next(iter(entity))
+    targets = job["sequences"][len(strands) :]
+    if (
+        kind not in ("protein", "dna", "rna")
+        or entity[kind].get("id") != "A"
+        or not targets
+    ):
+        raise ValueError(
+            "Expected binder chain A (protein, dna or rna) "
+            "followed by target components"
+        )
+    sequence = (design / "generated.fasta").read_text().splitlines()[1]
+    if sequence != entity[kind]["sequence"]:
+        raise ValueError("Generated sequence and saved input differ")
+    if config.get("design_spec"):
+        spec = config["design_spec"]
+        requirements = Requirements.from_snapshot(spec["requirements"])
+        requirements.validate(job)
+        TargetPlan.from_snapshot(spec["targets"], job)
+        if any(
+            sequence[position] != identity
+            for position, identity in requirements.fixed.items()
+        ):
+            raise ValueError("Exported sequence changed a protected motif residue")
+    target_hash = hashlib.sha256(
+        json.dumps(targets, sort_keys=True).encode()
+    ).hexdigest()
+    if target_hash != config["target_components_unchanged_sha256"]:
+        raise ValueError("Saved target components changed")
+    origin = originating_model(config)
+    if not origin:
+        raise ValueError("Every export must identify its originating model")
+    actual_role = "self" if origin == model else "independent"
+    if role != "auto" and role != actual_role:
+        raise ValueError(
+            f"{model} cannot perform {role} validation for a design from {origin}. "
+            "Use --role auto for this model or choose a model that matches the requested role."
+        )
+    if job.get("bondedAtomPairs") and model not in BONDED_READERS:
+        raise ValueError(
+            f"{model!r} does not read a polymer-polymer bond: the macrocycle would "
+            "be folded open while the job declared it closed. Qualified models: "
+            + ", ".join(sorted(BONDED_READERS))
+        )
+    cyclic_relpos = entity[kind].get("cyclic", False)
+    if (
+        (cyclic_relpos or config.get("cyclic"))
+        and not job.get("bondedAtomPairs")
+        and model not in CYCLIC_RELPOS_FEATURE
+    ):
+        raise ValueError(
+            f"{model!r} does not support wrapped cyclic positional encoding. "
+            "Qualified models: " + ", ".join(sorted(CYCLIC_RELPOS_FEATURE))
+        )
+    validation = {
+        "originating_model": origin,
+        "prediction_model": model,
+        "role": actual_role,
+        "post_redesign": False,
+    }
+    if config.get("protected_redesign_record"):
+        path = Path(config["protected_redesign_record"])
+        if sha256(path) != config["protected_redesign_sha256"]:
+            raise ValueError("Protected redesign record changed")
+        record = read(path)
+        if sequence not in {r["sequence"] for r in record["retained"]}:
+            raise ValueError("Sequence is not a retained protected redesign")
+        for position, identity in record["protected_identities"].items():
+            index = int(position) - 1
+            if not 0 <= index < len(sequence) or sequence[index] != identity:
+                raise ValueError("Protected residue identity changed")
+        validation.update(
+            post_redesign=True,
+            protected_identities_verified=True,
+            protected_redesign_record=str(path),
+        )
+    if (
+        config.get("source_campaign_summary_sha256")
+        and sha256(config["source_campaign_summary"])
+        != config["source_campaign_summary_sha256"]
+    ):
+        raise ValueError("Originating generation summary changed")
+    return job, config, sequence, target_hash, validation
+
+
+def prepare_antibody_validation(job, config, args, *, template_free=False):
+    """Apply the antibody validation policy without changing target evidence or sequence."""
+    metadata = config.get("antibody") or {}
+    binder_type = (
+        args.binder_type
+        or config.get("binder_type")
+        or config.get("recipe", {}).get("binder_type")
+    )
+    antibody = binder_type == "antibody" or bool(metadata)
+    requested = (
+        args.framework_template
+        or args.no_framework_template
+        or args.cdr_positions
+        or args.framework_template_chain
+        or args.framework_template_positions
+        or args.template_free_check
+    )
+    if not antibody or args.model in EF2_FEATURE:
+        if requested:
+            raise ValueError(
+                "Antibody template validation options require an antibody and an all-atom validator model"
+            )
+        return job, {}
+    if "protein" not in job["sequences"][0]:
+        raise ValueError("Antibody validation requires protein binder chain A")
+    result = copy.deepcopy(job)
+    protein = result["sequences"][0]["protein"]
+    protein["unpairedMsa"] = ""
+    protein["pairedMsa"] = ""
+    info = {"antibody_msa": "single_sequence", "template_free_secondary": template_free}
+    if args.no_framework_template or template_free:
+        protein["templates"] = []
+        return result, {**info, "antibody_conditioning": "single_sequence_only"}
+    specification = (
+        args.cdr_positions
+        or metadata.get("cdr_positions")
+        or config.get("cdr_positions")
+    )
+    if not specification:
+        raise ValueError(
+            "Antibody validation needs saved CDR positions or --cdr-positions"
+        )
+    cdrs = cdr_positions(specification, len(protein["sequence"]))
+    if args.framework_template:
+        entry, source = framework_template(
+            args.framework_template,
+            protein["sequence"],
+            cdrs,
+            chain=args.framework_template_chain,
+            positions=(
+                cdr_positions(
+                    args.framework_template_positions, len(protein["sequence"])
+                )
+                if args.framework_template_positions
+                else None
+            ),
+        )
+    else:
+        source = metadata.get("framework_template_info") or config.get(
+            "framework_template_info"
+        )
+        entries = protein.get("templates") or []
+        if not source or len(entries) != 1:
+            raise ValueError(
+                "Antibody validation requires a known framework template. "
+                "Supply --framework-template parent.pdb, or explicitly use --no-framework-template."
+            )
+        if (
+            hashlib.sha256(entries[0]["mmcif"].encode()).hexdigest()
+            != source["masked_mmcif_sha256"]
+        ):
+            raise ValueError("Saved framework template differs from its provenance")
+        if entries[0]["queryIndices"] != source.get("query_indices") or entries[0][
+            "templateIndices"
+        ] != list(range(len(entries[0]["queryIndices"]))):
+            raise ValueError(
+                "Saved framework residue mapping differs from its provenance"
+            )
+        entry = mask_template_entry(entries[0], protein["sequence"], cdrs)
+    protein["templates"] = [entry]
+    return result, {
+        **info,
+        "antibody_conditioning": "single_sequence_framework_template",
+        "framework_template": source,
+        "validation_template_sha256": hashlib.sha256(
+            entry["mmcif"].encode()
+        ).hexdigest(),
+        "cdr_positions": specification,
+    }
+
+
+def publish_fold(result, output, name, *, retention="standard"):
+    source = result["structure"]
+    destination = output / f"{name}.cif"
+    if retention not in ("standard", "debug"):
+        raise ValueError("Unknown retention policy")
+    summary, full = result["summary"], result["confidence"]
+    metrics = {
+        key: summary.get(key)
+        for key in ("ptm", "iptm", "ranking_score", "fraction_disordered", "has_clash")
+    }
+    metrics.update(native_plddt(source, full))
+    _pae = np.asarray(full["pae"])
+    metrics.update(interface_pae_scores(_pae, full["token_chain_ids"], "A"))
+
+    metrics.update(design_scores.pae_scores(_pae, full["token_chain_ids"], "A"))
+
+    _per_target = design_scores.per_target_pae(_pae, full["token_chain_ids"], "A")
+    if len(_per_target) > 1:
+        metrics["per_target_pae"] = _per_target
+        _chain, _worst = design_scores.weakest_target(_per_target)
+        metrics["weakest_target_chain"] = _chain
+        metrics["weakest_target_i_pae"] = _worst
+
+    # Structure-derived scores need a readable model and, for DSSP, an optional
+    # dependency. Their absence leaves the other metrics intact rather than
+    # failing the whole record.
+    with contextlib.suppress(Exception):
+        metrics.update(design_scores.structure_scores(source, "A"))
+        metrics.update(design_scores.secondary_structure(source, "A"))
+
+    for key, value in design_scores.plddt_scores(
+        full.get("atom_plddts", []), full.get("atom_chain_ids", []), "A"
+    ).items():
+        current = metrics.get(key)
+        if current is None or (isinstance(current, float) and math.isnan(current)):
+            metrics[key] = value
+    pair = np.asarray(summary.get("chain_pair_iptm", []))
+    if pair.ndim == 2 and pair.shape[0] > 1:
+        metrics["per_target_confidence"] = design_scores.chain_pair_scores(
+            {**summary, "chain_ids": full["token_chain_ids"]}
+        )
+        metrics["iptm_global"] = metrics["iptm"]
+        metrics["iptm"] = float(np.max(pair[0, 1:]))
+
+    if Path(source).suffix.lower() == ".pdb":
+        structure = gemmi.read_structure(str(source))
+        structure.make_mmcif_document().write_file(str(destination))
+        result["provenance"]["published_structure"] = str(destination.resolve())
+        result["provenance"]["published_structure_sha256"] = sha256(destination)
+        result["provenance"]["structure_conversion"] = "pdb-to-mmcif"
+        write(Path(source).parent / "native.json", result["provenance"])
+        if retention == "standard":
+            Path(source).unlink()
+            result["structure"] = destination
+    elif retention == "debug":
+        shutil.copyfile(source, destination)
+    else:
+        Path(source).rename(destination)
+        result["structure"] = destination
+        result["provenance"]["published_structure"] = str(destination.resolve())
+        write(Path(source).parent / "native.json", result["provenance"])
+    return destination, metrics
+
+
+def fold_target_contexts(
+    worker, job, sequence, output, *, plan, requirements, seed, recycles, retention
+):
+    """Independently refold every saved target context without design restraints."""
+    native_results = {}
+
+    def refold_context(worker, context, sequence, directory):
+        directory.mkdir(parents=True, exist_ok=True)
+        result = worker.predict(
+            json.dumps(context, allow_nan=False).encode(),
+            directory / "native-holo",
+            seed=seed,
+            recycles=recycles,
+            steps=200,
+            samples=1,
+        )
+        path, scores = publish_fold(result, directory, "holo", retention=retention)
+        native_results[str(path)] = (result, scores)
+        return {
+            "cif": str(path),
+            "iptm": scores["iptm"],
+            "ipsae": scores["ipsae"],
+            "plddt": scores["plddt"],
+            "per_target_confidence": scores.get("per_target_confidence", {}),
+            "seconds": result["provenance"]["client_seconds"],
+        }
+
+    combined = score_contexts(
+        refold_context,
+        worker,
+        job,
+        sequence,
+        output,
+        plan=plan,
+        requirements=requirements,
+    )
+    result, metrics = native_results[combined["cif"]]
+    return combined, result, metrics
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    validation = parser.add_argument_group(
+        "validation and output",
+        "Select exported design directories, validator model and output location",
+    )
+    validation.add_argument(
+        "--design",
+        action="append",
+        type=Path,
+        required=True,
+        help="exported design directory (e.g. runs/.../exports/design-000); repeatable",
+    )
+    validation.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="new output directory for validation structures and metrics",
+    )
+    validation.add_argument(
+        "--model",
+        help="Override the validation model (default: opendde). "
+        "Choose any supported open validator such as opendde, openfold3 (Apache 2.0), "
+        "boltz2 (MIT), rosettafold3, chai1, intellifold2, mol1, or esmfold2 (protein-only). "
+        "Pass a comma-separated list (e.g. opendde,boltz2,rosettafold3) or use --models to "
+        "run 2 or more validators and write a consensus summary.",
+    )
+    validation.add_argument(
+        "--models",
+        help="Comma-separated list of 2 or more validation models (e.g. "
+        "opendde,boltz2,rosettafold3,intellifold2) to run sequentially into per-validator "
+        "subdirectories and aggregate into a unified consensus summary.json.",
+    )
+    validation.add_argument(
+        "--role",
+        choices=("auto", "self", "independent"),
+        default="auto",
+        help="Auto labels each result by its design and validation models (default). "
+        "Self selects the originating model. Independent requires a different model.",
+    )
+    validation.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="random seed for holo and apo structure predictions (default 0)",
+    )
+    validation.add_argument(
+        "--recycles",
+        type=int,
+        help="number of trunk recycles (defaults to model setting: 3 for boltz2/chai1, 10 otherwise)",
+    )
+    validation.add_argument(
+        "--exact",
+        action="store_true",
+        help="score in fp32 (--exact) instead of the binary default, which "
+        "is FAST mixed precision for both cf-af3 and cf-ef2",
+    )
+
+    antibody = parser.add_argument_group(
+        "antibody validation",
+        "Framework template and CDR overrides for antibody validation",
+    )
+    antibody.add_argument(
+        "--binder-type",
+        choices=("protein", "antibody", "dna", "rna"),
+        help="Override missing binder metadata in older exports",
+    )
+    antibody.add_argument(
+        "--framework-template",
+        type=Path,
+        help="Parent framework for antibody validation; saved framework is reused by default, CDR atoms are excluded",
+    )
+    antibody.add_argument(
+        "--framework-template-chain",
+        help="Protein chain in --framework-template when the file has multiple protein chains",
+    )
+    antibody.add_argument(
+        "--framework-template-positions",
+        help="Optional 1-based query ranges to template, with CDRs always excluded",
+    )
+    antibody.add_argument(
+        "--cdr-positions", help="1-based CDR ranges, overriding saved antibody metadata"
+    )
+    antibody.add_argument(
+        "--no-framework-template",
+        action="store_true",
+        help="Explicit antibody single-sequence-only validation",
+    )
+    antibody.add_argument(
+        "--template-free-check",
+        action="store_true",
+        help="Also refold each antibody finalist without its framework template, using the same validator worker and seed",
+    )
+
+    runtime = parser.add_argument_group(
+        "runtime and paths",
+        "Artifact retention, batching and worker path overrides",
+    )
+    runtime.add_argument(
+        "--retention",
+        choices=("standard", "debug"),
+        default="standard",
+        help="Standard skips redundant artifacts; debug retains diagnostic copies",
+    )
+    runtime.add_argument(
+        "--bucket",
+        type=int,
+        default=256,
+        help="padding bucket recorded in prediction metadata (default 256)",
+    )
+    runtime.add_argument(
+        "--backend",
+        choices=("cuda",),
+        default="cuda",
+        help="native execution backend (default cuda)",
+    )
+    runtime.add_argument(
+        "--binary",
+        default=os.environ.get("PROTEINHUNTERS_CUDA_BINARY"),
+        help="path to cf-af3 or cf-ef2 structure-prediction binary",
+    )
+    runtime.add_argument(
+        "--weights-root",
+        default=os.environ.get("PROTEINHUNTERS_CUDA_WEIGHTS_ROOT"),
+        help="directory containing downloaded structure model weights",
+    )
+    return parser
+
+
+def parse_validation_models(model_arg, models_arg):
+    """Parse --model / --models into an ordered, deduplicated list of validator names."""
+    if model_arg and models_arg:
+        raise ValueError("Specify either --model or --models, not both")
+    raw = models_arg if models_arg is not None else model_arg
+    if not raw:
+        return []
+    parts = [part.strip() for part in str(raw).split(",") if part.strip()]
+    seen = []
+    for part in parts:
+        resolved = "openbind0" if part == "openfold3" else part
+        if resolved not in seen:
+            seen.append(resolved)
+    return seen
+
+
+def _run_multi_validator(args, models):
+    """Run N >= 2 validators sequentially and write a consensus summary.json."""
+    unknown = [m for m in models if m not in MODELS]
+    if unknown:
+        raise ValueError(
+            "unknown validation model(s): "
+            + ", ".join(unknown)
+            + ". Available models: "
+            + ", ".join(sorted(MODELS))
+        )
+    args.output.mkdir(parents=True, exist_ok=False)
+    per_validator = {}
+    all_complete = True
+    for model_name in models:
+        sub_out = args.output / model_name
+        sub_argv = []
+        for d in args.design:
+            sub_argv.extend(["--design", str(d)])
+        sub_argv.extend(
+            [
+                "--output",
+                str(sub_out),
+                "--model",
+                model_name,
+                "--role",
+                args.role,
+                "--seed",
+                str(args.seed),
+                "--retention",
+                args.retention,
+                "--bucket",
+                str(args.bucket),
+            ]
+        )
+        if args.recycles is not None:
+            sub_argv.extend(["--recycles", str(args.recycles)])
+        if args.exact:
+            sub_argv.append("--exact")
+        if args.binder_type:
+            sub_argv.extend(["--binder-type", args.binder_type])
+        if args.framework_template:
+            sub_argv.extend(["--framework-template", str(args.framework_template)])
+        if args.framework_template_chain:
+            sub_argv.extend(
+                ["--framework-template-chain", args.framework_template_chain]
+            )
+        if args.framework_template_positions:
+            sub_argv.extend(
+                ["--framework-template-positions", args.framework_template_positions]
+            )
+        if args.cdr_positions:
+            sub_argv.extend(["--cdr-positions", args.cdr_positions])
+        if args.no_framework_template:
+            sub_argv.append("--no-framework-template")
+        if args.template_free_check:
+            sub_argv.append("--template-free-check")
+        if args.weights_root:
+            sub_argv.extend(["--weights-root", str(args.weights_root)])
+        try:
+            main(sub_argv)
+            sub_summary = json.loads((sub_out / "summary.json").read_text())
+        except Exception as exc:  # noqa: BLE001
+            all_complete = False
+            sub_summary = {"all_complete": False, "error": str(exc), "rows": []}
+        per_validator[model_name] = sub_summary
+        if not sub_summary.get("all_complete"):
+            all_complete = False
+
+    # Build per-design consensus table across all validators
+    consensus = []
+    for design in args.design:
+        key = str(design)
+        iptms = {}
+        plddts = {}
+        for model_name in models:
+            for row in per_validator[model_name].get("rows", []):
+                if (
+                    row.get("source") == key
+                    and row.get("complete")
+                    and not row.get("template_free_secondary")
+                ):
+                    mpath = Path(row["metrics"])
+                    if mpath.is_file():
+                        md = json.loads(mpath.read_text())
+                        if md.get("iptm") is not None:
+                            iptms[model_name] = float(md["iptm"])
+                        if md.get("binder_plddt") is not None:
+                            plddts[model_name] = float(md["binder_plddt"])
+        consensus.append(
+            {
+                "source": key,
+                "validators_completed": len(iptms),
+                "validators_total": len(models),
+                "per_model_iptm": iptms,
+                "mean_iptm": (sum(iptms.values()) / len(iptms)) if iptms else None,
+                "min_iptm": min(iptms.values()) if iptms else None,
+                "mean_binder_plddt": (
+                    (sum(plddts.values()) / len(plddts)) if plddts else None
+                ),
+            }
+        )
+    write(
+        args.output / "summary.json",
+        {
+            "validators": models,
+            "per_validator": per_validator,
+            "consensus": consensus,
+            "all_complete": all_complete,
+        },
+    )
+    if not all_complete:
+        raise RuntimeError(
+            "One or more multi-validator predictions failed; partial evidence retained"
+        )
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.no_framework_template and (
+        args.framework_template or args.template_free_check
+    ):
+        parser.error(
+            "--no-framework-template conflicts with --framework-template and --template-free-check"
+        )
+    if (
+        args.framework_template_chain or args.framework_template_positions
+    ) and not args.framework_template:
+        parser.error("Framework template selections require --framework-template")
+    try:
+        requested = parse_validation_models(args.model, getattr(args, "models", None))
+    except ValueError as error:
+        parser.error(str(error))
+    if len(requested) > 1:
+        try:
+            _run_multi_validator(args, requested)
+        except ValueError as error:
+            parser.error(str(error))
+        return
+    if len(requested) == 1:
+        args.model = requested[0]
+    try:
+        args.model = select_validation_model(args.design, args.model, args.role)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if args.model not in MODELS:
+        parser.error(
+            f"unknown --model {args.model!r}. Available models: "
+            + ", ".join(sorted(MODELS))
+        )
+    apply_defaults(args)
+    unset = [name for name in ("binary", "weights_root") if not getattr(args, name)]
+    if unset:
+        parser.error(unresolved_message(unset))
+    if args.bucket < 1:
+        parser.error("Bucket must be positive")
+
+    recycles = (
+        args.recycles
+        if args.recycles is not None
+        else NATIVE_RECYCLES.get(args.model, 10)
+    )
+    if recycles < 0 or args.seed < 0:
+        parser.error("Seed and recycles must be nonnegative")
+    args.output.mkdir(parents=True, exist_ok=False)
+    write(
+        args.output / "invocation.json",
+        {
+            k: str(v)
+            if isinstance(v, Path)
+            else [str(p) for p in v]
+            if isinstance(v, list)
+            else v
+            for k, v in vars(args).items()
+        },
+    )
+    rows = []
+    started = time.perf_counter()
+    try:
+        with NativeSession(
+            args.binary, args.weights_root, args.model, exact=args.exact
+        ) as worker:
+            setup = time.perf_counter() - started
+            tasks = [
+                (i, design, secondary)
+                for i, design in enumerate(args.design)
+                for secondary in (
+                    [False, True] if args.template_free_check else [False]
+                )
+            ]
+            for i, design, secondary in tasks:
+                output = args.output / f"design-{i:03d}"
+                if secondary:
+                    output = output / "template-free"
+                output.mkdir(parents=True, exist_ok=True)
+                try:
+                    job, config, sequence, target_hash, validation = check_design(
+                        design, args.model, args.role
+                    )
+                    job, conditioning = prepare_antibody_validation(
+                        job, config, args, template_free=secondary
+                    )
+                    validation.update(conditioning)
+                    write(output / "validation_input.json", job)
+                    write(output / "validation_conditioning.json", conditioning)
+                    context_scores = None
+                    if config.get("design_spec"):
+                        spec = config["design_spec"]
+                        requirements = Requirements.from_snapshot(spec["requirements"])
+                        plan = TargetPlan.from_snapshot(spec["targets"], job)
+                        combined, holo, original_metrics = fold_target_contexts(
+                            worker,
+                            job,
+                            sequence,
+                            output / "contexts",
+                            plan=plan,
+                            requirements=requirements,
+                            seed=args.seed,
+                            recycles=recycles,
+                            retention=args.retention,
+                        )
+                        holo_path = Path(combined["cif"])
+                        holo_metrics = {
+                            **original_metrics,
+                            "iptm": combined["iptm"],
+                            "ipsae": combined["ipsae"],
+                            "plddt": combined["plddt"],
+                        }
+                        context_scores = combined["context_scores"]
+                        write(output / "contexts.json", context_scores)
+                        validation.update(
+                            target_objective=plan.mode,
+                            all_target_contexts_refolded=True,
+                            requirements_passed=combined["requirements_passed"],
+                        )
+                    else:
+                        holo = worker.predict(
+                            json.dumps(job, allow_nan=False).encode(),
+                            output / "native-holo",
+                            seed=args.seed,
+                            recycles=recycles,
+                            steps=200,
+                            samples=1,
+                        )
+                        holo_path, holo_metrics = publish_fold(
+                            holo, output, "holo", retention=args.retention
+                        )
+                    if args.retention == "debug":
+                        np.savez(
+                            output / "confidence_arrays.npz",
+                            pae=holo["confidence"]["pae"],
+                            token_chain_ids=holo["confidence"]["token_chain_ids"],
+                        )
+                    write(
+                        output / "holo_complete.json",
+                        {
+                            "structure": str(holo_path),
+                            "seconds": holo["provenance"]["client_seconds"],
+                            "source": str(design),
+                            "target_components_sha256": target_hash,
+                        },
+                    )
+                    apo_job = binder_only_job(job)
+                    apo_raw = (
+                        json.dumps(apo_job, indent=2, allow_nan=False) + "\n"
+                    ).encode()
+                    if args.retention == "debug":
+                        (output / "apo_input.json").write_bytes(apo_raw)
+                    apo = worker.predict(
+                        apo_raw,
+                        output / "native-apo",
+                        seed=args.seed,
+                        recycles=recycles,
+                        steps=200,
+                        samples=1,
+                    )
+                    apo_path, apo_metrics = publish_fold(
+                        apo, output, "apo", retention=args.retention
+                    )
+                    metrics = design_metric_record(
+                        holo_metrics,
+                        holo=holo_path,
+                        apo=apo_path,
+                        apo_metrics=apo_metrics,
+                        validation=validation,
+                        stage_seconds={
+                            "setup": setup,
+                            "prediction": holo["provenance"]["client_seconds"],
+                            "apo": apo["provenance"]["client_seconds"],
+                        },
+                    )
+                    metrics.update(
+                        source=str(design),
+                        sequence=sequence,
+                        target_components_sha256=target_hash,
+                        radius_of_gyration=binder_rg(holo_path, sequence=sequence),
+                        holo=str(holo_path),
+                        apo=str(apo_path),
+                        seed=args.seed,
+                        prediction_model=args.model,
+                        backend="cuda",
+                        recycles=recycles,
+                        bucket=args.bucket,
+                        native_padding=False,
+                        prediction_profile=holo["provenance"],
+                        apo_profile=apo["provenance"],
+                        independent_validation_complete=validation["role"]
+                        == "independent",
+                        **(
+                            {
+                                "context_scores": context_scores,
+                                "requirements_passed": combined["requirements_passed"],
+                                "target_objective": combined["target_objective"],
+                            }
+                            if context_scores is not None
+                            else {}
+                        ),
+                    )
+                    for key in (
+                        "run_id",
+                        "selected_by_public_threshold",
+                        "generation_selection_failure",
+                        "source_export_summary",
+                        "source_attempted_initializations",
+                        "source_campaign",
+                        "source_campaign_summary",
+                        "source_campaign_summary_sha256",
+                    ):
+                        if key in config:
+                            metrics[key] = config[key]
+                    write(output / "metrics.json", metrics)
+                    rows.append(
+                        {
+                            "source": str(design),
+                            "complete": True,
+                            "metrics": str(output / "metrics.json"),
+                            "template_free_secondary": secondary,
+                        }
+                    )
+                except Exception:  # noqa: BLE001 -- Preserve every per-design failure in the denominator.
+                    failure = {
+                        "source": str(design),
+                        "complete": False,
+                        "error": traceback.format_exc(),
+                        "template_free_secondary": secondary,
+                    }
+                    write(output / "failure.json", failure)
+                    rows.append(failure)
+                write(args.output / "progress.json", rows)
+    except Exception:
+        write(args.output / "failure.json", {"error": traceback.format_exc()})
+        raise
+    finally:
+        complete = len(rows) == len(args.design) * (
+            2 if args.template_free_check else 1
+        ) and all(row["complete"] for row in rows)
+        write(
+            args.output / "summary.json",
+            {
+                "rows": rows,
+                "all_complete": complete,
+                "production_enabled": False,
+                "post_mpnn_quality_qualified": False,
+            },
+        )
+    if not complete:
+        raise RuntimeError("One or more predictions failed; partial evidence retained")
+
+
+if __name__ == "__main__":
+    main()

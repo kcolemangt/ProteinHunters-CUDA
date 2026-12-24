@@ -1,0 +1,26 @@
+{
+  "overlay": {
+    "directory": "native_overlay",
+    "cuda_patch": "native_overlay/cuda.patch",
+    "cuda_patch_sha256": "ea1c7dcd65080ed1e9a73f1d3750930e9c8ac75edbee94fd34f9c3e27b718b1e",
+    "cpp_patch": "native_overlay/cpp.patch",
+    "cpp_patch_sha256": "9b483a18b87759b48d5faa755a4a01a3edc934a5af584f6ef6f3ce7e93d29596",
+    "files_directory": "native_overlay/files",
+    "file_map": {
+      "allatom/src/design_soft.cuh": "af3/src/design_soft.cuh"
+    },
+    "result_tree": "8e7967223add5aac172cb2aaccce4d5107f71ffb"
+  },
+  "source_directory": "native/colabfold-cuda",
+  "upstream": {
+    "repository": "https://github.com/sokrypton/colabfold-cuda",
+    "commit": "7d04df1612aaa263fe1084a939ffab071c21210f",
+    "dependencies": {
+      "cpp": {
+        "repository": "https://github.com/sokrypton/colabfold-cpp",
+        "commit": "d43043f3479a225be6f24b7018b703000a8d57c9",
+        "vendored_directory": "cpp"
+      }
+    }
+  }
+}
