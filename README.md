@@ -60,17 +60,32 @@ proteinhunters-generate --ligand-ccd SAM --binder-length 150 \
   --hallucination-steps 30 --cycles 4 --model boltz2 --designs 3 --gpu 0 \
   --output runs/sam-hybrid
 
-# 4. Refine an existing binder sequence (or partially masked X sequence)
+# 4. Antibody VHH CDR redesign (AbMPNN default; use --framework-template parent.pdb or --no-framework-template)
+proteinhunters-generate --target-seq "$TARGET" --binder-type antibody \
+  --binder-seq "$VHH_SEQ" --cdr-positions 26-33,51-58,97-109 --framework-template parent.pdb \
+  --workflow cycling --model boltz2 --cycles 8 --designs 3 --gpu 0 --output runs/pdl1-vhh
+
+# 5. Cyclic peptide binder (samples lengths 8-18 per design with warm GPU weights)
+proteinhunters-generate --target-seq "$TARGET" --binder-length 8-18 --cyclic \
+  --workflow cycling --model boltz2 --cycles 8 --designs 5 --gpu 0 --output runs/pdl1-cyclic
+
+# 6. DNA/RNA target binder or 4-nt RNA/dsDNA aptamer (cycling or hallucination)
+proteinhunters-generate --nucleic-seq "GGCCAGAUUGAGCCUGGGAGCUCUCUGGCC" --nucleic-type rna \
+  --binder-length 100 --workflow cycling --model opendde --designs 3 --gpu 0 --output runs/rna-target
+proteinhunters-generate --target-seq "$TARGET" --binder-type rna --binder-length 25 \
+  --workflow hallucination --hallucination-steps 50 --cycles 1 --model boltz2 --gpu 0 --output runs/rna-aptamer
+
+# 7. Refine an existing binder sequence (or partially masked X sequence)
 proteinhunters-generate --target-seq "$TARGET" --binder-seq "$YOUR_BINDER_SEQ" \
   --workflow cycling --model boltz2 --cycles 8 --designs 3 --gpu 0 \
   --output runs/pdl1-refine
 
-# 5. Alternate 2 complementary models each cycle (+30% unique 3D folds/GPU-hour)
+# 8. Alternate 2 complementary models each cycle (+30% unique 3D folds/GPU-hour)
 proteinhunters-generate --target-seq "$TARGET" --binder-length 120-150 \
   --workflow cycling --model boltz2 --cycle-models boltz2,protenix1 \
   --cycles 8 --designs 5 --gpu 0 --output runs/pdl1-alternating
 
-# 6. Multi-validator consensus check + literature success-rate presets
+# 9. Multi-validator consensus check + literature success-rate presets
 proteinhunters-predict --design runs/pdl1-cycling/exports/design-000 \
   --models opendde,boltz2,rosettafold3 --output runs/consensus-validation
 python -m proteinhunters.success_rate runs/pdl1-cycling   # tuned, bindcraft, protein-hunter, rfdiffusion-strict, ipsae-protein, ligand-pocket, antibody-cdr
