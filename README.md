@@ -58,9 +58,20 @@ proteinhunters-generate --ligand-ccd SAM --binder-length 150 \
   --hallucination-steps 30 --cycles 4 --model boltz2 --designs 3 --gpu 0 \
   --output runs/sam-hybrid
 
-# 4. Multi-validator consensus check (default: opendde; pass 2+ models via --models)
+# 4. Refine an existing binder sequence (or partially masked X sequence)
+proteinhunters-generate --target-seq "$TARGET" --binder-seq "$YOUR_BINDER_SEQ" \
+  --workflow cycling --model boltz2 --cycles 8 --designs 3 --gpu 0 \
+  --output runs/pdl1-refine
+
+# 5. Alternate 2 complementary models each cycle (+30% unique 3D folds/GPU-hour)
+proteinhunters-generate --target-seq "$TARGET" --binder-length 120-150 \
+  --workflow cycling --model boltz2 --cycle-models boltz2,protenix1 \
+  --cycles 8 --designs 5 --gpu 0 --output runs/pdl1-alternating
+
+# 6. Multi-validator consensus check + literature success-rate presets
 proteinhunters-predict --design runs/pdl1-cycling/exports/design-000 \
   --models opendde,boltz2,rosettafold3 --output runs/consensus-validation
+python -m proteinhunters.success_rate runs/pdl1-cycling   # panel-v1, bindcraft, protein-hunter, rfdiffusion-strict, ipsae-protein, ligand-pocket
 ```
 
 Preview any example without a GPU: `python examples/run_proteinhunters.py --dry-run NAME`
@@ -117,12 +128,14 @@ for full modality recipes.
 |---|---|---|
 | **Method** | `--workflow` (`cycling` or `hallucination`) | `cycling` *(default)* |
 | **Cycling init** | `--cycling-init` (`percent_x`, `gumbel`, `gaussian`) | `percent_x` *(masked `X`; `gaussian` boosts fold diversity & yield)* |
-| **Designer** | `--model` | Required (any of the 11 open models above) |
+| **Designer** | `--model`, `--cycle-models` | Any of the 11 open models; pass `--cycle-models M1,M2` to alternate models each cycle |
 | **Target** | `--target-seq`, `--ligand-ccd`, `--ligand-smiles`, `--nucleic-seq`, `--nucleic-type` | Required (at least one) |
-| **Binder** | `--binder-length` (`N` or `MIN-MAX`), `--binder-seq`, `--binder-type`, `--cyclic` | `--binder-type protein`; ranges like `120-150` (minibinders) or `8-18` (cyclic peptides) sample per design with warm GPU weights |
-| **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq |
+| **Binder / Refine** | `--binder-length` (`N` or `MIN-MAX`), `--binder-seq`, `--binder-type`, `--cyclic` | `--binder-type protein`; pass `--binder-seq` to refine an existing design; ranges like `120-150` (minibinders) or `8-18` (cyclic peptides) sample per design with warm GPU weights |
+| **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `abmpnn` for antibodies, `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA, `soluble_mpnn` for proteins |
+| **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
 | **Hallucination** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr` | `panel-v1`, `125` steps (`50` for ~2× speed; `30` + `--cycles 4` for hybrid), LR `0.2` |
+| **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `panel-v1` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, and `ligand-pocket` (buried SASA) |
 | **Runtime** | `--msa-mode`, `--exact`, `--seed`, `--gpu`, `--output` | Target MSA auto-cached, mixed precision, seed `0`, GPU `0` |
 
 *Multi-validator & rotation:* pass `--cycle-models M1,M2,...` during generation or
