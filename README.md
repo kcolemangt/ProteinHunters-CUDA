@@ -1,5 +1,7 @@
 # ProteinHunters-CUDA
 
+![ProteinHunters-CUDA](docs/assets/x/proteinhunters-banner.jpeg)
+
 CUDA-native binder design toolkit for [Protein-Hunter](https://github.com/yehlincho/Protein-Hunter)
 (`cycling`) and [BoltzDesign1](https://github.com/yehlincho/BoltzDesign1) (`hallucination`),
 supporting **11 open structure prediction models** as interchangeable designers and validators on top of
