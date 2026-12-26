@@ -47,6 +47,7 @@ def prepare_protein_design(
     model="boltz2",
     fold_bundle=None,
     allow_single_chain=False,
+    design_positions=None,
 ):
     """Prepare an unconstrained protein binder/target input in its model dialect.
 
@@ -312,8 +313,20 @@ def prepare_protein_design(
             raise ValueError("Native featurization flagged a protein chain as ligand")
         if ligand_ids and not flags.any():
             raise ValueError("Ligand target produced no ligand tokens")
+        design_mask = asym == base
+        if design_positions is not None:
+            binder_tokens = np.flatnonzero(design_mask)
+            keep = np.zeros(len(binder_tokens), dtype=bool)
+            for pos in design_positions:
+                if pos < 0 or pos >= len(binder_tokens):
+                    raise ValueError(f"design_position {pos} out of binder range")
+                keep[pos] = True
+            if not keep.any():
+                raise ValueError("design_positions must select at least one token")
+            design_mask = np.zeros(n, dtype=bool)
+            design_mask[binder_tokens[keep]] = True
         if ef2:
-            archive.entries["design_mask"] = ("i", (asym == 0).astype("<i4"))
+            archive.entries["design_mask"] = ("i", design_mask.astype("<i4"))
             archive.entries["target_mask"] = ("i", (asym != 0).astype("<i4"))
             if zero_deletions and "msa/deletion" in archive.entries:
                 kind, values = archive.entries["msa/deletion"]
@@ -334,7 +347,7 @@ def prepare_protein_design(
             record["preparation"] = prepare_design_features(
                 archive,
                 output / "features",
-                design_mask=asym == 1,
+                design_mask=design_mask,
                 target_mask=asym != 1,
                 msa_rows=msa_rows,
                 zero_deletions=zero_deletions,

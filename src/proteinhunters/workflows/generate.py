@@ -666,6 +666,12 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             else sequence
         )
         design_job = binder_job(template, preparation_sequence)
+        cdr_design_positions = (
+            sorted(i for i in range(length) if i not in fixed)
+            if getattr(args, "binder_type", "protein") == "antibody"
+            and getattr(args, "cdr_positions", None)
+            else None
+        )
         sequence, hallucination_record = hallucinate(
             json.dumps(design_job).encode(),
             run / "hallucination",
@@ -674,6 +680,11 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             weights_root=args.weights_root,
             model=args.model,
             seed=args.seed + index * 1000,
+            **(
+                {"design_positions": cdr_design_positions}
+                if cdr_design_positions is not None
+                else {}
+            ),
             **(
                 {"preparation_seed": args.hallucination_preparation_seed}
                 if getattr(args, "hallucination_preparation_seed", None) is not None

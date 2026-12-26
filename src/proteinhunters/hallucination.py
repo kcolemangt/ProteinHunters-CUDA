@@ -175,6 +175,7 @@ def hallucinate(
     requirements=None,
     target_plan=None,
     activation_cache_mb=0,
+    design_positions=None,
 ):
     "Return a sequence for the common fold→MPNN→refold workflow."
     if type(ligand_masked_steps) is not int or ligand_masked_steps < 0:
@@ -326,6 +327,9 @@ def hallucinate(
     started = time.perf_counter()
     try:
         preparation_options = {"fold_bundle": bundle} if model in EF2_FEATURE else {}
+        if design_positions is not None:
+            design_positions = sorted({int(p) for p in design_positions})
+            preparation_options["design_positions"] = design_positions
         features, preparation = prepare_protein_design(
             job,
             output / "preparation",
@@ -343,7 +347,8 @@ def hallucinate(
         mask_key = "design_mask" if model in EF2_FEATURE else "batch.designMask"
         n = archive.metadata(token_key)
         mask = archive.tensor(mask_key, "i", n).astype(bool)
-        fixed_token_arrays(mask, fixed_positions)
+        opt_fixed_positions = None if design_positions is not None else fixed_positions
+        fixed_token_arrays(mask, opt_fixed_positions)
         first_entity = (primary_job.get("sequences") or [{}])[0]
         if "rna" in first_entity:
             binder_key, vocab_offset, vocab_size, alphabet, omit_chars = (
@@ -923,7 +928,7 @@ def hallucinate(
                     optimizer=optimizer,
                     normalize=recipe["normalize_gradient"],
                     omit=omit_chars,
-                    fixed_positions=fixed_positions,
+                    fixed_positions=opt_fixed_positions,
                     before_endpoint=(
                         refresh_endpoint
                         if esmc_refresh or refresh_features_every
@@ -955,10 +960,21 @@ def hallucinate(
             raw_sequence = raw_sequence.translate(
                 str.maketrans(AA20[:vocab_size], alphabet)
             )
-        sequence = restore_fixed(raw_sequence, fixed_positions)
-        result["sequence"] = sequence
-        if len(sequence) != int(mask.sum()) or set(sequence) - set(alphabet):
-            raise ValueError("Invalid hallucination sequence")
+        if design_positions is not None:
+            if len(raw_sequence) != len(design_positions) or set(raw_sequence) - set(
+                alphabet
+            ):
+                raise ValueError("Invalid hallucination sequence")
+            full_seq = list(primary_job["sequences"][0][binder_key]["sequence"])
+            for pos, ch in zip(design_positions, raw_sequence):
+                full_seq[pos] = ch
+            sequence = "".join(full_seq)
+            result["sequence"] = sequence
+        else:
+            sequence = restore_fixed(raw_sequence, fixed_positions)
+            result["sequence"] = sequence
+            if len(sequence) != int(mask.sum()) or set(sequence) - set(alphabet):
+                raise ValueError("Invalid hallucination sequence")
         (output / "generated.fasta").write_text(">binder\n" + sequence + "\n")
         record.update(status="completed", preparation=preparation, result=result)
     except BaseException as error:
