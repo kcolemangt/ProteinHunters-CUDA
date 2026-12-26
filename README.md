@@ -136,7 +136,7 @@ for full modality recipes.
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
 | **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `panel-v1`, `50` steps (`125` for full BoltzDesign1 length; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
-| **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `panel-v1` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, and `ligand-pocket` (buried SASA) |
+| **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `panel-v1` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, `ligand-pocket` (buried SASA), and `antibody-cdr` (majority CDR contacts) |
 | **Runtime** | `--msa-mode`, `--exact`, `--seed`, `--gpu`, `--output` | Target MSA auto-cached, mixed precision, seed `0`, GPU `0` |
 
 *Multi-validator & rotation:* pass `--cycle-models M1,M2,...` during generation or

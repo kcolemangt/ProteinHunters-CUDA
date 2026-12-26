@@ -52,6 +52,7 @@ class SuccessPreset:
     min_ipsae: float | None = None
     min_ligand_buried_fraction: float | None = None
     max_cyclic_nc_angstrom: float | None = None
+    min_cdr_contact_fraction: float | None = None
 
 
 SUCCESS_PRESETS: dict[str, SuccessPreset] = {
@@ -101,6 +102,13 @@ SUCCESS_PRESETS: dict[str, SuccessPreset] = {
         min_plddt=0.80,
         max_apo_rmsd=2.5,
         min_ligand_buried_fraction=0.80,
+    ),
+    "antibody-cdr": SuccessPreset(
+        name="antibody-cdr",
+        reference="Antibody CDR-mediated binding (majority of contacts on CDRs)",
+        min_iptm=0.70,
+        min_plddt=0.80,
+        min_cdr_contact_fraction=0.50,
     ),
 }
 
@@ -208,6 +216,139 @@ def measure_ligand_buriedness(cif_path: Path | str) -> dict[str, float] | None:
     }
 
 
+def _parse_cdr_ranges(spec: str | set[int] | list[int]) -> set[int]:
+    if not isinstance(spec, str):
+        return {int(p) for p in spec}
+    out: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            out.update(range(int(lo.strip()), int(hi.strip()) + 1))
+        else:
+            out.add(int(part))
+    return out
+
+
+def measure_cdr_contact_fraction(
+    cif_path: str | Path,
+    cdr_positions: str | set[int] | list[int],
+    *,
+    binder_chain: str = "A",
+    cutoff: float = 4.5,
+) -> dict[str, float | int]:
+    """Measure the fraction of binder-target heavy-atom contacts located on CDR residues.
+
+    ``cdr_positions`` uses 1-indexed residue numbers (matching ``--cdr-positions``,
+    e.g. ``"26-33,51-58,97-109"``). Returns ``cdr_contact_fraction`` in ``[0, 1]``
+    so callers can verify that the majority of interface contacts come from CDRs.
+    """
+    cdr_set = _parse_cdr_ranges(cdr_positions)
+    cdr_xyz: list[list[float]] = []
+    fw_xyz: list[list[float]] = []
+    tgt_xyz: list[list[float]] = []
+
+    cols: list[str] = []
+    in_atom = False
+    for line in (
+        Path(cif_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    ):
+        s = line.strip()
+        if s.startswith("_atom_site."):
+            in_atom = True
+            cols.append(s.split()[0])
+            continue
+        if in_atom and (s.startswith("ATOM ") or s.startswith("HETATM ")):
+            toks = s.split()
+            if len(toks) < len(cols):
+                continue
+            row = dict(zip(cols, toks))
+            el = row.get("_atom_site.type_symbol", "C").upper()
+            if el == "H":
+                continue
+            try:
+                xyz = [
+                    float(row["_atom_site.Cartn_x"]),
+                    float(row["_atom_site.Cartn_y"]),
+                    float(row["_atom_site.Cartn_z"]),
+                ]
+            except (KeyError, ValueError):
+                continue
+            ch = row.get("_atom_site.auth_asym_id") or row.get(
+                "_atom_site.label_asym_id", ""
+            )
+            if ch == binder_chain:
+                res_s = row.get("_atom_site.label_seq_id") or row.get(
+                    "_atom_site.auth_seq_id", "0"
+                )
+                try:
+                    res_num = int(res_s)
+                except ValueError:
+                    res_num = -1
+                if res_num in cdr_set:
+                    cdr_xyz.append(xyz)
+                else:
+                    fw_xyz.append(xyz)
+            else:
+                tgt_xyz.append(xyz)
+        elif (
+            in_atom
+            and (s.startswith("#") or s.startswith("loop_"))
+            and (cdr_xyz or fw_xyz or tgt_xyz)
+        ):
+            break
+
+    if not tgt_xyz or (not cdr_xyz and not fw_xyz):
+        return {
+            "cdr_contact_fraction": 0.0,
+            "cdr_contact_atoms": 0,
+            "framework_contact_atoms": 0,
+            "total_contact_atoms": 0,
+        }
+    t_arr = np.asarray(tgt_xyz, dtype=np.float64)
+    cdr_c = (
+        int(
+            (
+                np.linalg.norm(
+                    np.asarray(cdr_xyz, dtype=np.float64)[:, None, :]
+                    - t_arr[None, :, :],
+                    axis=-1,
+                )
+                < cutoff
+            )
+            .any(axis=1)
+            .sum()
+        )
+        if cdr_xyz
+        else 0
+    )
+    fw_c = (
+        int(
+            (
+                np.linalg.norm(
+                    np.asarray(fw_xyz, dtype=np.float64)[:, None, :]
+                    - t_arr[None, :, :],
+                    axis=-1,
+                )
+                < cutoff
+            )
+            .any(axis=1)
+            .sum()
+        )
+        if fw_xyz
+        else 0
+    )
+    tot = cdr_c + fw_c
+    return {
+        "cdr_contact_fraction": round(cdr_c / tot, 4) if tot else 0.0,
+        "cdr_contact_atoms": cdr_c,
+        "framework_contact_atoms": fw_c,
+        "total_contact_atoms": tot,
+    }
+
+
 def _first_float(metrics: dict[str, Any], *keys: str) -> float | None:
     for k in keys:
         val = metrics.get(k)
@@ -241,6 +382,7 @@ def evaluate_design(
     ipsae = _first_float(metrics, "ipsae", "holo_ipsae")
     buried = _first_float(metrics, "ligand_buried_fraction", "f_sasa_buried")
     nc_dist = _first_float(metrics, "cyclic_nc_distance", "nc_distance")
+    cdr_frac = _first_float(metrics, "cdr_contact_fraction")
 
     if spec.min_iptm is not None and (iptm is None or iptm < spec.min_iptm):
         failures.append(f"iptm<{spec.min_iptm}")
@@ -272,6 +414,10 @@ def evaluate_design(
         and nc_dist > spec.max_cyclic_nc_angstrom
     ):
         failures.append(f"cyclic_nc>{spec.max_cyclic_nc_angstrom}")
+    if spec.min_cdr_contact_fraction is not None and (
+        cdr_frac is None or cdr_frac < spec.min_cdr_contact_fraction
+    ):
+        failures.append(f"cdr_contacts<{spec.min_cdr_contact_fraction}")
 
     return len(failures) == 0, failures
 
