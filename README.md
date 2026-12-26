@@ -101,8 +101,9 @@ verified to close the N–C macrocycle bond (`< 2.0 Å`).
 | `esmfold2` | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ *(seq-only)* | ✓ *(bond)* |
 | `esmfold2_fast` | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ *(seq-only)* | ✓ *(bond)* |
 
-ProteinHunters-CUDA applies a uniform recipe across all 11 open models; for ESMFold2-specific
-optimization, users can also use Biohub's dedicated ESMFold2 design repository.
+ProteinHunters-CUDA applies a uniform cycling / hallucination recipe across all 11 open models and
+does **not** run Biohub's own ESMFold2 design pipeline. If you want to use Biohub's native ESMFold2
+design pipeline, please use the original Biohub repository directly.
 
 ## What you can design
 
