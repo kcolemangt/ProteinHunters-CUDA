@@ -51,12 +51,12 @@ proteinhunters-generate --target-seq "$TARGET" --binder-length 120 \
 
 # 2. BoltzDesign1 hallucination (50 steps default, 2.4x faster; pass --hallucination-steps 125 for full length)
 proteinhunters-generate --target-seq "$TARGET" --binder-length 120 \
-  --workflow hallucination --hallucination-recipe panel-v1 \
+  --workflow hallucination --hallucination-recipe tuned \
   --model boltz2 --designs 3 --gpu 0 --output runs/pdl1-halluc
 
 # 3. Quick hybrid (30 hallucination steps + 4 MPNN/refold cycles; add --no-fix-interface for 10+4 soft or ligand pocket redesign)
 proteinhunters-generate --ligand-ccd SAM --binder-length 150 \
-  --workflow hallucination --hallucination-recipe panel-v1 \
+  --workflow hallucination --hallucination-recipe tuned \
   --hallucination-steps 30 --cycles 4 --model boltz2 --designs 3 --gpu 0 \
   --output runs/sam-hybrid
 
@@ -73,7 +73,7 @@ proteinhunters-generate --target-seq "$TARGET" --binder-length 120-150 \
 # 6. Multi-validator consensus check + literature success-rate presets
 proteinhunters-predict --design runs/pdl1-cycling/exports/design-000 \
   --models opendde,boltz2,rosettafold3 --output runs/consensus-validation
-python -m proteinhunters.success_rate runs/pdl1-cycling   # panel-v1, bindcraft, protein-hunter, rfdiffusion-strict, ipsae-protein, ligand-pocket
+python -m proteinhunters.success_rate runs/pdl1-cycling   # tuned, bindcraft, protein-hunter, rfdiffusion-strict, ipsae-protein, ligand-pocket, antibody-cdr
 ```
 
 Preview any example without a GPU: `python examples/run_proteinhunters.py --dry-run NAME`
@@ -137,8 +137,8 @@ for full modality recipes.
 | **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `abmpnn` for antibodies (falls back to `soluble_mpnn` if `abmpnn` weights are not installed), `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA, `soluble_mpnn` for proteins |
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
-| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `panel-v1`, `50` steps (`125` for full BoltzDesign1 length; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
-| **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `panel-v1` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, `ligand-pocket` (buried SASA), and `antibody-cdr` (majority CDR contacts) |
+| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `tuned`, `50` steps (`125` for full BoltzDesign1 length; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
+| **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `tuned` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, `ligand-pocket` (buried SASA), and `antibody-cdr` (majority CDR contacts) |
 | **Runtime** | `--msa-mode`, `--exact`, `--seed`, `--gpu`, `--output` | Target MSA auto-cached, mixed precision, seed `0`, GPU `0` |
 
 *Multi-validator & rotation:* pass `--cycle-models M1,M2,...` during generation or
@@ -159,7 +159,7 @@ Every alias sets the same value as its older flag (`--help-all` lists them side 
 | `--full-precision` | `--exact` | `--recipe` | `--hallucination-recipe` |
 | `--refold-recycles` | `--generation-recycles` | | |
 
-**Default `panel-v1` acceptance gate:** Holo `ipTM ≥ 0.70`, apo binder `pLDDT ≥ 0.70`,
+**Default `tuned` acceptance gate:** Holo `ipTM ≥ 0.70`, apo binder `pLDDT ≥ 0.70`,
 apo/holo Cα `RMSD ≤ 3.5 Å`, apo & holo `Rg < 18.5 Å` (override via `--high-iptm-threshold`,
 `--high-plddt-threshold`, `--apo-rmsd-threshold`, `--apo-plddt-threshold`, `--binder-rg-threshold`).
 Uses native `cf-mpnn` automatically (`--no-mpnn-native` forces Torch).

@@ -116,6 +116,8 @@ SUCCESS_PRESETS: dict[str, SuccessPreset] = {
 def get_preset(name: str) -> SuccessPreset:
     """Return a named ``SuccessPreset``, raising ``KeyError`` with valid options."""
     key = name.strip().lower()
+    if key in ("tuned", "default"):
+        key = "panel-v1"
     if key not in SUCCESS_PRESETS:
         valid = ", ".join(sorted(SUCCESS_PRESETS))
         raise KeyError(f"Unknown success preset {name!r}; expected one of: {valid}")

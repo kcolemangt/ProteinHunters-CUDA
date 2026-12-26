@@ -34,7 +34,7 @@ from proteinhunters.hallucination import (
 )
 from proteinhunters.hallucination_recipes import (
     GENERATION_DEFAULTS,
-    PANEL_RECIPE,
+    HALLUCINATION_RECIPES,
     configure_recipe,
 )
 from proteinhunters.initialization import (
@@ -1662,7 +1662,7 @@ def build_parser():
     )
     halluc.add_argument(
         "--hallucination-recipe",
-        choices=(PANEL_RECIPE,),
+        choices=HALLUCINATION_RECIPES,
         help="use the versioned per-model protein or small-molecule search settings",
     )
     halluc.add_argument(

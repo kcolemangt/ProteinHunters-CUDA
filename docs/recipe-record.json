@@ -5,7 +5,7 @@
       "id": "hallucination-default",
       "method": "hallucination",
       "status": "default",
-      "setting": "--hallucination-recipe panel-v1 with the 50-step staged search (pass --hallucination-steps 125 for full BoltzDesign1 length)",
+      "setting": "--hallucination-recipe tuned with the 50-step staged search (pass --hallucination-steps 125 for full BoltzDesign1 length)",
       "checks": {"hallucination_steps": 50, "hallucination_optimizer": "sgd", "hallucination_recycles": 0},
       "evidence": "docs/usage.md",
       "note": "The shipped search. Per-designer start, scale and learning rate are in docs/usage.md."

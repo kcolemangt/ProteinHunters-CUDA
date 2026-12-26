@@ -4,7 +4,9 @@ from proteinhunters.hallucination import default_recipe
 from proteinhunters.initialization import DEFAULT_HALLUCINATION_INITIALIZATION
 from proteinhunters.job_spec import binder_strands
 
+TUNED_RECIPE = "tuned"
 PANEL_RECIPE = "panel-v1"
+HALLUCINATION_RECIPES = (TUNED_RECIPE, PANEL_RECIPE)
 GENERATION_DEFAULTS = {
     "cycles": 8,
     "mpnn_samples": 2,
@@ -69,9 +71,10 @@ def configure_recipe(args, job):
     """Resolve CLI defaults after discovering the binder and target types."""
     defaults = dict(GENERATION_DEFAULTS)
     record = None
-    if args.hallucination_recipe == PANEL_RECIPE:
+    if args.hallucination_recipe in HALLUCINATION_RECIPES:
+        recipe_name = args.hallucination_recipe
         if args.workflow != "hallucination" or args.binder_type != "protein":
-            raise ValueError(f"{PANEL_RECIPE} requires protein-binder hallucination")
+            raise ValueError(f"{recipe_name} requires protein-binder hallucination")
         strands = binder_strands(job)
         targets = job["sequences"][len(strands) :]
         protein = bool(targets) and all("protein" in entity for entity in targets)
@@ -82,10 +85,10 @@ def configure_recipe(args, job):
             or not (protein or ligand)
         ):
             raise ValueError(
-                f"{PANEL_RECIPE} requires one binder and protein or ligand targets"
+                f"{recipe_name} requires one binder and protein or ligand targets"
             )
         if args.model not in _PANEL_V1:
-            raise ValueError(f"{PANEL_RECIPE} is unavailable for {args.model}")
+            raise ValueError(f"{recipe_name} is unavailable for {args.model}")
         mode, scale, lr, contacts = _PANEL_V1[args.model][int(ligand)]
         conditioning = default_recipe(
             args.model,
