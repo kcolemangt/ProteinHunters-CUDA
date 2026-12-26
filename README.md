@@ -137,7 +137,7 @@ for full modality recipes.
 | **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `abmpnn` for antibodies (falls back to `soluble_mpnn` if `abmpnn` weights are not installed), `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA, `soluble_mpnn` for proteins |
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
-| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `tuned`, `50` steps (`125` for full BoltzDesign1 length; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
+| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `50` steps default (`125` for full BoltzDesign1; `30` + `--cycles 4` for 3-stage hybrid; `10` + `--cycles 4 --no-fix-interface` for pure-soft); pass `--hallucination-recipe tuned` for per-model tuned protein/ligand settings (omit for generic defaults on antibodies & DNA/RNA) |
 | **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `tuned` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, `ligand-pocket` (buried SASA), and `antibody-cdr` (majority CDR contacts) |
 | **Runtime** | `--msa-mode`, `--exact`, `--seed`, `--gpu`, `--output` | Target MSA auto-cached, mixed precision, seed `0`, GPU `0` |
 
