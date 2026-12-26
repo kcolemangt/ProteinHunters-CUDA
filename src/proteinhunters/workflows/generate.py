@@ -1185,7 +1185,10 @@ def validate_antibody_template_default(args):
     """Require the requested antibody default unless conditioning is explicit."""
     if args.no_framework_template and args.framework_template:
         raise ValueError("--no-framework-template conflicts with --framework-template")
-    if args.binder_type != "antibody" or normalize_workflow(args.workflow) != "cycling":
+    if args.binder_type != "antibody" or normalize_workflow(args.workflow) not in (
+        "cycling",
+        "gumbel",
+    ):
         if args.no_framework_template:
             raise ValueError("--no-framework-template requires antibody cycling design")
         return
