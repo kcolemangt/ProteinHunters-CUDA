@@ -159,7 +159,7 @@ def hallucinate(
     recipe=None,
     seed,
     preparation_seed=None,
-    steps=125,
+    steps=50,
     learning_rate=0.2,
     soft_start_lr=None,
     initialization=DEFAULT_HALLUCINATION_INITIALIZATION,

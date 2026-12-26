@@ -132,7 +132,7 @@ def test_panel_v1_covers_every_designer_on_both_target_classes(model, target, ki
     recipe = configure_recipe(args, job)
     assert recipe["target_class"] == kind
     assert (args.cycles, args.mpnn_draws, args.mpnn_samples) == (1, 16, 2)
-    assert args.hallucination_steps == 125
+    assert args.hallucination_steps == 50
     assert args.hallucination_contacts in (2, 4, 6)
     assert args.hallucination_refresh_features_every is None
     assert args.exclude_p is False and args.alanine_bias == "off"

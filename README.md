@@ -47,7 +47,7 @@ proteinhunters-generate --target-seq "$TARGET" --binder-length 120 \
   --workflow cycling --model boltz2 --cycles 8 --designs 3 --gpu 0 \
   --output runs/pdl1-cycling
 
-# 2. BoltzDesign1 hallucination (125 steps, or --hallucination-steps 50 for ~2x speed)
+# 2. BoltzDesign1 hallucination (50 steps default, 2.4x faster; pass --hallucination-steps 125 for full length)
 proteinhunters-generate --target-seq "$TARGET" --binder-length 120 \
   --workflow hallucination --hallucination-recipe panel-v1 \
   --model boltz2 --designs 3 --gpu 0 --output runs/pdl1-halluc
@@ -135,7 +135,7 @@ for full modality recipes.
 | **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `abmpnn` for antibodies (falls back to `soluble_mpnn` if `abmpnn` weights are not installed), `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA, `soluble_mpnn` for proteins |
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
-| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `panel-v1`, `125` steps (`50` for ~2× speed; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
+| **Hallucination / Hybrid** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr`, `--no-fix-interface` | `panel-v1`, `50` steps (`125` for full BoltzDesign1 length; `30` + `--cycles 4` for 3-stage hybrid with fixed interface; `10` + `--cycles 4 --no-fix-interface` for pure-soft hybrid), LR `0.2` |
 | **Success presets** | `python -m proteinhunters.success_rate <run_dir>` | Evaluates `panel-v1` (default), `protein-hunter`, `bindcraft`, `rfdiffusion-strict`, `ipsae-protein`, and `ligand-pocket` (buried SASA) |
 | **Runtime** | `--msa-mode`, `--exact`, `--seed`, `--gpu`, `--output` | Target MSA auto-cached, mixed precision, seed `0`, GPU `0` |
 

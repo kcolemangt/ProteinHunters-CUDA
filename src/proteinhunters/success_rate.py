@@ -168,9 +168,12 @@ def measure_ligand_buriedness(cif_path: Path | str) -> dict[str, float] | None:
             else:
                 p_xyz.append(xyz)
                 p_rad.append(rad)
-        elif in_atom and (s.startswith("#") or s.startswith("loop_")):
-            if p_xyz or l_xyz:
-                break
+        elif (
+            in_atom
+            and (s.startswith("#") or s.startswith("loop_"))
+            and (p_xyz or l_xyz)
+        ):
+            break
 
     if not l_xyz or not p_xyz:
         return None

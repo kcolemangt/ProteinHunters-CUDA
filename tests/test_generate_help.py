@@ -74,7 +74,7 @@ def test_short_help_has_no_empty_section(capsys):
             following = [other for other in lines[index + 1 :] if other.strip()]
             assert following and following[0].startswith(" "), line
             assert following[0].lstrip().startswith("-") or index + 2 < len(lines), line
-    assert "Redesign and acceptance settings" not in text
+    assert "--mpnn-model" in text
     assert "binaries and paths:" not in text
     assert "target objectives and structural requirements:" not in text
     for heading in (

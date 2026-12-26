@@ -1186,11 +1186,11 @@ def validate_antibody_template_default(args):
     """Require the requested antibody default unless conditioning is explicit."""
     if args.no_framework_template and args.framework_template:
         raise ValueError("--no-framework-template conflicts with --framework-template")
-    if args.binder_type != "antibody" or normalize_workflow(args.workflow) not in (
-        "cycling",
-        "gumbel",
-    ):
-        if args.no_framework_template:
+    if args.binder_type != "antibody" or normalize_workflow(args.workflow) != "cycling":
+        if args.no_framework_template and (
+            args.binder_type != "antibody"
+            or normalize_workflow(args.workflow) != "gumbel"
+        ):
             raise ValueError("--no-framework-template requires antibody cycling design")
         return
     if args.framework_template or not (
@@ -1222,6 +1222,7 @@ COMMON_OPTIONS = frozenset(
         "--help-all",
         "--workflow",
         "--model",
+        "--cycle-models",
         "--input",
         "--target-seq",
         "--ligand-ccd",
@@ -1238,11 +1239,13 @@ COMMON_OPTIONS = frozenset(
         "--designs",
         "--cycles",
         "--cycling-init",
+        "--mpnn-model",
         "--mpnn-draws",
         "--mpnn-samples",
         "--hallucination-steps",
         "--hallucination-lr",
         "--hallucination-recipe",
+        "--no-fix-interface",
         "--msa-mode",
         "--exact",
         "--seed",

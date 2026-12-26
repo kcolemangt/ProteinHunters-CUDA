@@ -49,5 +49,5 @@ def test_at_most_one_default_per_method():
 
 
 def test_a_wrong_default_is_reported():
-    wrong = {"checks": {"hallucination_steps": 50, "cycles": 8}}
+    wrong = {"checks": {"hallucination_steps": 99, "cycles": 8}}
     assert code_mismatches(wrong) == ["hallucination_steps"]
