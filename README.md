@@ -131,7 +131,7 @@ for full modality recipes.
 | **Designer** | `--model`, `--cycle-models` | Any of the 11 open models; pass `--cycle-models M1,M2` to alternate models each cycle |
 | **Target** | `--target-seq`, `--ligand-ccd`, `--ligand-smiles`, `--nucleic-seq`, `--nucleic-type` | Required (at least one) |
 | **Binder / Refine** | `--binder-length` (`N` or `MIN-MAX`), `--binder-seq`, `--binder-type`, `--cyclic` | `--binder-type protein`; pass `--binder-seq` to refine an existing design; ranges like `120-150` (minibinders) or `8-18` (cyclic peptides) sample per design with warm GPU weights |
-| **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `abmpnn` for antibodies, `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA, `soluble_mpnn` for proteins |
+| **Sequence designer** | `--mpnn-model` (`auto`, `soluble_mpnn`, `abmpnn`, `ligand_mpnn`, `protein_mpnn`) | `auto` selects `soluble_mpnn` for proteins & antibodies (pass `--mpnn-model abmpnn` for AbMPNN CDRs), `ligand_mpnn` for ligands, `na_mpnn` for DNA/RNA |
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq (supports VHH & 6-CDR scFv) |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
 | **Hallucination** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr` | `panel-v1`, `125` steps (`50` for ~2× speed; `30` + `--cycles 4` for hybrid), LR `0.2` |

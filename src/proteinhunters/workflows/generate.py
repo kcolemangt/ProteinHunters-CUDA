@@ -437,7 +437,7 @@ def mpnn_model_type(targets, binder_type, requested="auto"):
         return requested
     if any(kind in entity for entity in targets for kind in ("ligand", "dna", "rna")):
         return "ligand_mpnn"
-    return "abmpnn" if binder_type == "antibody" else "soluble_mpnn"
+    return "soluble_mpnn"
 
 
 def validate_input(job, allow_bonded=False):
