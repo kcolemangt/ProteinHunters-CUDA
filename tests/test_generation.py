@@ -646,7 +646,7 @@ DNA = {"dna": {"id": "D", "sequence": "ATGC"}}
     "targets,binder,expected",
     [
         ([PROTEIN], "protein", "soluble_mpnn"),
-        ([PROTEIN], "antibody", "soluble_mpnn"),
+        ([PROTEIN], "antibody", "abmpnn"),
         ([PROTEIN, LIGAND], "protein", "ligand_mpnn"),
         ([LIGAND], "protein", "ligand_mpnn"),
         ([DNA], "protein", "ligand_mpnn"),

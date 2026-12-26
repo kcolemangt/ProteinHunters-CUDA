@@ -437,7 +437,7 @@ def mpnn_model_type(targets, binder_type, requested="auto"):
         return requested
     if any(kind in entity for entity in targets for kind in ("ligand", "dna", "rna")):
         return "ligand_mpnn"
-    return "soluble_mpnn"
+    return "abmpnn" if binder_type == "antibody" else "soluble_mpnn"
 
 
 def validate_input(job, allow_bonded=False):
@@ -2693,11 +2693,38 @@ def main(argv=None):
         mpnn = MpnnSession(args.mpnn_python, redesigner, environment=environment)
 
         native_mpnn = None
+        native_weights = None
         if getattr(args, "mpnn_native", None) and Path(args.mpnn_native).is_file():
             native_weights = Path(
                 args.mpnn_native_weights
                 or Path(args.mpnn_native).parent / "mpnn/weights"
             )
+        if (
+            args.mpnn_model == "auto"
+            and mpnn_model_type(targets, args.binder_type, args.mpnn_model) == "abmpnn"
+        ):
+            has_native_abmpnn = bool(
+                native_weights
+                and (
+                    (
+                        native_weights.is_dir()
+                        and (native_weights / "abmpnn.bin").is_file()
+                    )
+                    or native_weights.name == "abmpnn.bin"
+                )
+            )
+            has_torch_abmpnn = bool(
+                getattr(args, "mpnn_entrypoint", None)
+                and (
+                    Path(args.mpnn_entrypoint).parent / "model_params" / "abmpnn.pt"
+                ).is_file()
+            )
+            if not has_native_abmpnn and not has_torch_abmpnn:
+                args.mpnn_model = "soluble_mpnn"
+                timing["mpnn_abmpnn_fallback"] = (
+                    "abmpnn weights not found; falling back to soluble_mpnn"
+                )
+        if native_weights is not None:
             startup_blob = (
                 native_weights
                 if native_weights.suffix == ".bin"
