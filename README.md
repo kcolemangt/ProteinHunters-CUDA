@@ -97,7 +97,7 @@ optimization, users can also use Biohub's dedicated ESMFold2 design repository.
 
 | Design | Key flags | Example |
 |---|---|---|
-| Protein binder (single / multimer) | `--target-seq` *(repeatable or `A:B`)* | `protein_binder`, `multimer_target` |
+| Protein binder (single / multimer) | `--target-seq` *(repeatable or `A:B`)*, `--binder-length 120-150` | `protein_binder`, `multimer_target` |
 | Small-molecule binder | `--ligand-ccd` or `--ligand-smiles` | `small_molecule` |
 | DNA / RNA target binder & aptamers | `--nucleic-seq` + `--nucleic-type dna\|rna`, `--binder-type dna\|rna` | `dna_target`, `rna_target` |
 | Antibody VHH & scFv CDR redesign | `--binder-type antibody`, `--cdr-positions`, `--framework-template` | `antibody_cdr` |
@@ -116,10 +116,10 @@ for full modality recipes.
 | Choice | Option | Default / Notes |
 |---|---|---|
 | **Method** | `--workflow` (`cycling` or `hallucination`) | `cycling` *(default)* |
-| **Cycling init** | `--cycling-init` (`percent_x`, `gumbel`, `gaussian`) | `percent_x` *(masked `X`; `gaussian` hits Pareto diversity/yield)* |
+| **Cycling init** | `--cycling-init` (`percent_x`, `gumbel`, `gaussian`) | `percent_x` *(masked `X`; `gaussian` boosts fold diversity & yield)* |
 | **Designer** | `--model` | Required (any of the 11 open models above) |
 | **Target** | `--target-seq`, `--ligand-ccd`, `--ligand-smiles`, `--nucleic-seq`, `--nucleic-type` | Required (at least one) |
-| **Binder** | `--binder-length` (`N` or `MIN-MAX`), `--binder-seq`, `--binder-type`, `--cyclic` | `--binder-type protein`; ranges like `8-18` sample per design with warm weights |
+| **Binder** | `--binder-length` (`N` or `MIN-MAX`), `--binder-seq`, `--binder-type`, `--cyclic` | `--binder-type protein`; ranges like `120-150` (minibinders) or `8-18` (cyclic peptides) sample per design with warm GPU weights |
 | **Antibody CDR** | `--cdr-positions`, `--framework-template` | Framework templated, CDRs single-seq |
 | **Budget** | `--designs`, `--cycles`, `--mpnn-draws`, `--mpnn-samples` | `2` designs · `8` cycles · `8` draws → top `2` refolded |
 | **Hallucination** | `--hallucination-recipe`, `--hallucination-steps`, `--hallucination-lr` | `panel-v1`, `125` steps (`50` for ~2× speed; `30` + `--cycles 4` for hybrid), LR `0.2` |
