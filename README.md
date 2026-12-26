@@ -111,7 +111,7 @@ design pipeline, please use the original Biohub repository directly.
 |---|---|---|
 | Protein binder (single / multimer) | `--target-seq` *(repeatable or `A:B`)*, `--binder-length 120-150` | `protein_binder`, `multimer_target` |
 | Small-molecule binder | `--ligand-ccd` or `--ligand-smiles` | `small_molecule` |
-| DNA / RNA target binder & aptamers | `--nucleic-seq` + `--nucleic-type dna\|rna`, `--binder-type dna\|rna` | `dna_target`, `rna_target` |
+| DNA / RNA target binder & aptamers | `--nucleic-seq` + `--nucleic-type dna\|rna`, `--binder-type dna\|rna` *(cycling & 4-nt hallucination)* | `dna_target`, `rna_target` |
 | Antibody VHH & scFv CDR redesign | `--binder-type antibody`, `--cdr-positions`, `--framework-template` | `antibody_cdr` |
 | Cyclic peptide binder (fixed or range) | `--cyclic`, `--binder-length 8-18` *(warm GPU weights, no reload)* | `cyclic` |
 | Constrained / multi-target binder | `--motif-structure`, `--contact`, `--pocket`, `--target-objective` | `motif_scaffold`, `dual_target`, `bispecific` |

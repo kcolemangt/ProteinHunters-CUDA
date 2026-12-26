@@ -263,6 +263,8 @@ class GradientSession:
         detach_recycle_state=False,
         activation_cache_mb=0,
         esm_bundle=None,
+        vocab_offset=0,
+        vocab_size=20,
     ):
         if model not in GRADIENT_MODELS:
             raise ValueError(
@@ -288,6 +290,8 @@ class GradientSession:
         if activation_cache_mb and (model != "boltz2" or self.recycles):
             raise ValueError("Activation reuse is qualified for zero-recycle Boltz-2")
         self.activation_cache_mb = activation_cache_mb
+        self.vocab_offset = int(vocab_offset)
+        self.vocab_size = int(vocab_size)
 
         self.esm_bundle = None if esm_bundle is None else Path(esm_bundle).resolve()
         self.linear_weights = (
@@ -602,6 +606,9 @@ class GradientSession:
             command.append(f"--activation-cache-mb={int(self.activation_cache_mb)}")
         if self.cuda_graph:
             command.append("--cuda-graph")
+        if self.vocab_offset != 0 or self.vocab_size != 20:
+            command.append(f"--vocab-offset={self.vocab_offset}")
+            command.append(f"--vocab-size={self.vocab_size}")
         started = time.perf_counter()
         try:
             self.process = subprocess.Popen(

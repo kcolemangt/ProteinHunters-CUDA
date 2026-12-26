@@ -101,8 +101,10 @@ def prepare_protein_design(
         )
     ids, lengths, kinds = [], [], []
     for i, entry in enumerate(chains):
-        if i == 0 and set(entry) != {"protein"}:
-            raise ValueError("The designed binder must be a protein chain")
+        if i == 0 and (
+            len(entry) != 1 or not (set(entry) <= {"protein", "dna", "rna"})
+        ):
+            raise ValueError("The designed binder must be a protein, dna, or rna chain")
         if set(entry) - {"protein", "ligand", "dna", "rna"}:
             raise ValueError(
                 "Protein binder with protein, ligand, DNA or RNA targets required"
@@ -187,9 +189,10 @@ def prepare_protein_design(
     if ids[0] != "A":
         raise ValueError("Binder must be first, with chain ID A")
     prepared = copy.deepcopy(original)
-    prepared["sequences"][0]["protein"]["sequence"] = chains[0]["protein"][
-        "sequence"
-    ].replace("X", "A")
+    if "protein" in prepared["sequences"][0]:
+        prepared["sequences"][0]["protein"]["sequence"] = chains[0]["protein"][
+            "sequence"
+        ].replace("X", "A")
     trimmed = []
 
     for entry in prepared["sequences"]:

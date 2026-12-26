@@ -662,6 +662,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         preparation_sequence = (
             "".join(fixed.get(position, "A") for position in range(length))
             if matched_assessment
+            or getattr(args, "binder_type", "protein") in ("dna", "rna")
             else sequence
         )
         design_job = binder_job(template, preparation_sequence)

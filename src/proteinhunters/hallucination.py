@@ -344,14 +344,43 @@ def hallucinate(
         n = archive.metadata(token_key)
         mask = archive.tensor(mask_key, "i", n).astype(bool)
         fixed_token_arrays(mask, fixed_positions)
+        first_entity = (primary_job.get("sequences") or [{}])[0]
+        if "rna" in first_entity:
+            binder_key, vocab_offset, vocab_size, alphabet, omit_chars = (
+                "rna",
+                22,
+                4,
+                "AGCU",
+                AA20[4:],
+            )
+        elif "dna" in first_entity:
+            binder_key, vocab_offset, vocab_size, alphabet, omit_chars = (
+                "dna",
+                26,
+                4,
+                "AGCT",
+                AA20[4:],
+            )
+        else:
+            binder_key, vocab_offset, vocab_size, alphabet, omit_chars = (
+                "protein",
+                0,
+                20,
+                AA20,
+                "C",
+            )
+
         initial = design_distribution(
-            mask, seed=seed, scale=scale, mode=initialization, omit="C"
+            mask, seed=seed, scale=scale, mode=initialization, omit=omit_chars
         )
         if steps == 0:
             logits = initial[mask]
-            logits[:, AA20.index("C")] = -np.inf
+            for ch in omit_chars:
+                logits[:, AA20.index(ch)] = -np.inf
             result = {
-                "sequence": "".join(AA20[i] for i in logits.argmax(-1)),
+                "sequence": "".join(
+                    alphabet[i] for i in logits[:, :vocab_size].argmax(-1)
+                ),
                 "history": [],
                 "control": "initial distribution argmax, zero gradient steps",
             }
@@ -416,6 +445,8 @@ def hallucinate(
                             profile_mode=recipe["profile_mode"],
                             esm_bundle=esm_bundle,
                             cuda_graph=not esmc_refresh,
+                            vocab_offset=vocab_offset,
+                            vocab_size=vocab_size,
                             **(
                                 {"distance_restraints": restraint_path}
                                 if restraint_path
@@ -499,7 +530,7 @@ def hallucinate(
                 )
                 full_job = json.loads(raw)
                 source_job = full_job if refresh_features_every else None
-                prepared_sequence = full_job["sequences"][0]["protein"]["sequence"]
+                prepared_sequence = full_job["sequences"][0][binder_key]["sequence"]
 
                 apo_worker = apo_mask = apo_esmc = None
 
@@ -536,7 +567,7 @@ def hallucinate(
                             for position in range(int(mask.sum()))
                         )
                     if hard_sequence is not None:
-                        apo_job["sequences"][0]["protein"]["sequence"] = hard_sequence
+                        apo_job["sequences"][0][binder_key]["sequence"] = hard_sequence
                     apo_features, apo_prep = prepare_protein_design(
                         json.dumps(apo_job, allow_nan=False).encode(),
                         directory / "preparation",
@@ -611,7 +642,9 @@ def hallucinate(
                     if not resident:
                         worker.close()
                     refreshed_job = copy.deepcopy(source_job)
-                    refreshed_job["sequences"][0]["protein"]["sequence"] = hard_sequence
+                    refreshed_job["sequences"][0][binder_key]["sequence"] = (
+                        hard_sequence
+                    )
                     refresh_name = (
                         f"endpoint-{endpoint}" if endpoint else f"step-{step:04d}"
                     )
@@ -656,7 +689,7 @@ def hallucinate(
                         ).source_hashes
                     for context in additional:
                         context_job = copy.deepcopy(context["job"])
-                        context_job["sequences"][0]["protein"]["sequence"] = (
+                        context_job["sequences"][0][binder_key]["sequence"] = (
                             hard_sequence
                         )
                         context_directory = (
@@ -889,6 +922,7 @@ def hallucinate(
                     schedule=recipe["schedule"],
                     optimizer=optimizer,
                     normalize=recipe["normalize_gradient"],
+                    omit=omit_chars,
                     fixed_positions=fixed_positions,
                     before_endpoint=(
                         refresh_endpoint
@@ -916,9 +950,14 @@ def hallucinate(
             parameters = result.pop("parameters")
             if retention == "debug":
                 np.save(output / "parameters.npy", parameters)
-        sequence = restore_fixed(result["sequence"], fixed_positions)
+        raw_sequence = result["sequence"]
+        if alphabet != AA20:
+            raw_sequence = raw_sequence.translate(
+                str.maketrans(AA20[:vocab_size], alphabet)
+            )
+        sequence = restore_fixed(raw_sequence, fixed_positions)
         result["sequence"] = sequence
-        if len(sequence) != int(mask.sum()) or set(sequence) - set(AA20):
+        if len(sequence) != int(mask.sum()) or set(sequence) - set(alphabet):
             raise ValueError("Invalid hallucination sequence")
         (output / "generated.fasta").write_text(">binder\n" + sequence + "\n")
         record.update(status="completed", preparation=preparation, result=result)

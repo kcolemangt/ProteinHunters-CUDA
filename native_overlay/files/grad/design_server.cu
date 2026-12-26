@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
 
   size_t activationCacheMb=0; bool profileStages=false;
   std::string designBinCenters;
-  int msaMode=1, profileMode=0;
+  int msaMode=1, profileMode=0, vocabOffset=0, vocabSize=20;
   int failed = 0; std::string output="design-probe"; bool tf32=false, bf16=false, weightGrads=false; int device=0; bool useGraph=false, describe=false, skipTemplates=false; int recycles=0;
   bool detachRecycleState = false;
   std::string linearWeights, restraintFile;
@@ -101,6 +101,8 @@ int main(int argc, char** argv) {
       else if(mode=="zero")profileMode=4;else if(mode=="argmax")profileMode=5;else if(mode=="argmax_grad")profileMode=6;else throw std::runtime_error("invalid design profile mode");
     }
     if (!strncmp(argv[i], "--recycles=", 11)) recycles=atoi(argv[i]+11);
+    if (!strncmp(argv[i], "--vocab-offset=", 15)) vocabOffset=atoi(argv[i]+15);
+    if (!strncmp(argv[i], "--vocab-size=", 13)) vocabSize=atoi(argv[i]+13);
     if (!strcmp(argv[i], "--tf32")) tf32=true;
     if (!strcmp(argv[i], "--bf16")) bf16=true;
     if (!strcmp(argv[i], "--weight-grads")) weightGrads=true;
@@ -465,7 +467,7 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
       es=g::af3::trunkEmbedForward(te,eb,tf,input.pair,input.single,pairs[0],singles[0],msas[0]);
       if(!templateSlots.empty())templateSave=g::af3::templateForward(templateModel,templateSlots,templateCount,pairs[0],pairMask,n,pairs[0]);
       if(!holdMsa)GK(cudaMemcpyAsync(frozenMsa,pseudo,n*20*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));
-      g::design::msaSoftDeltaK<<<g::blocks(t.S*n*te.Cm),256,0,STREAM>>>(msas[0],frozenMsa,t.msaRows,dm,designQueryWeights,n,te.Cm,t.S,msaMode>=2,msaMode==2);
+      g::design::msaSoftDeltaK<<<g::blocks(t.S*n*te.Cm),256,0,STREAM>>>(msas[0],frozenMsa,t.msaRows,dm,designQueryWeights,n,te.Cm,t.S,msaMode>=2,msaMode==2,vocabOffset,vocabSize);
       for(int k=0;k<nMsa;++k){
         auto mark=g::ARENA.mark();
         auto saved=g::af3::msaForward(msaB[k],dl,msas[k],pairs[k],msaMask,pairMask,pairMask,seqMask,msas[k+1],pairs[k+1],t.S,n);
@@ -497,20 +499,20 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
     g::ARENA.reset();cacheBytes=0;
     std::fill(pfCached.begin(),pfCached.end(),0);std::fill(msaCached.begin(),msaCached.end(),0);
 
-    if(tfm.atomOnly)g::design::boltzSoftDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,aatype,profile,dm,tfm.sum.res.w,tfm.sum.prof.w,tf,n,te.F,false);
+    if(tfm.atomOnly)g::design::boltzSoftDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,aatype,profile,dm,tfm.sum.res.w,tfm.sum.prof.w,tf,n,te.F,false,vocabOffset,vocabSize);
     if(topResidueProfile)
-      g::design::topResidueProfileK<<<g::blocks(n),256,0,STREAM>>>(pseudo,dm,topResidueProfile,n);
-    if(profileMode==2)g::design::binderCompositionK<<<1,32,0,STREAM>>>(pseudo,dm,composition,n,msaMode==2);
+      g::design::topResidueProfileK<<<g::blocks(n),256,0,STREAM>>>(pseudo,dm,topResidueProfile,n,vocabSize);
+    if(profileMode==2)g::design::binderCompositionK<<<1,32,0,STREAM>>>(pseudo,dm,composition,n,msaMode==2,vocabSize);
     if(chaiFeature){
       // Apply each profile mode through the same delta path. This keeps the
       // forward values identical for detached and differentiable profiles,
       // and implements the mean and zero modes rather than retaining a frozen profile.
-      g::design::boltzSoftDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,aatype,profile,dm,chaiRes,chaiProf,tf,n,te.F,false);
+      g::design::boltzSoftDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,aatype,profile,dm,chaiRes,chaiProf,tf,n,te.F,false,vocabOffset,vocabSize);
       if(profileMode)
-        g::design::profileDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(tf,topResidueProfile?topResidueProfile:pseudo,composition,profile,dm,chaiProf,n,te.F,profileMode);
+        g::design::profileDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(tf,topResidueProfile?topResidueProfile:pseudo,composition,profile,dm,chaiProf,n,te.F,profileMode,vocabOffset,vocabSize);
     }
-    if(!tfm.atomOnly&&!chaiFeature)g::design::af3SoftForwardK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,dm,composition,tf,n,te.F,profileMode,topResidueProfile);
-    if(tfm.atomOnly&&profileMode)g::design::profileDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(tf,topResidueProfile?topResidueProfile:pseudo,composition,profile,dm,tfm.sum.prof.w,n,te.F,profileMode);
+    if(!tfm.atomOnly&&!chaiFeature)g::design::af3SoftForwardK<<<g::blocks(n*te.F),256,0,STREAM>>>(base,pseudo,dm,composition,tf,n,te.F,profileMode,topResidueProfile,vocabOffset,vocabSize);
+    if(tfm.atomOnly&&profileMode)g::design::profileDeltaK<<<g::blocks(n*te.F),256,0,STREAM>>>(tf,topResidueProfile?topResidueProfile:pseudo,composition,profile,dm,tfm.sum.prof.w,n,te.F,profileMode,vocabOffset,vocabSize);
 
     if(recycles)clearRecycleInput();
     trunkPass(recycleInput,0);
@@ -596,10 +598,10 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
         GK(cudaMemsetAsync(dprevS,0,recycleSingleBytes,STREAM));
       }
     }
-    if(tfm.atomOnly)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,tfm.sum.res.w,tfm.sum.prof.w,dpseudo,n,te.F,profileMode==1||profileMode==6);
-    else if(chaiFeature)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,chaiRes,chaiProf,dpseudo,n,te.F,profileMode==1||profileMode==6);
-    else g::design::af3SoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,dpseudo,n,te.F,profileMode);
-    if(msaMode==0||msaMode==4)g::design::msaSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dmsaAll,dm,designQueryWeights,dpseudo,n,te.Cm,t.S,msaMode==4);
+    if(tfm.atomOnly)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,tfm.sum.res.w,tfm.sum.prof.w,dpseudo,n,te.F,profileMode==1||profileMode==6,vocabOffset,vocabSize);
+    else if(chaiFeature)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,chaiRes,chaiProf,dpseudo,n,te.F,profileMode==1||profileMode==6,vocabOffset,vocabSize);
+    else g::design::af3SoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,dpseudo,n,te.F,profileMode,vocabOffset,vocabSize);
+    if(msaMode==0||msaMode==4)g::design::msaSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dmsaAll,dm,designQueryWeights,dpseudo,n,te.Cm,t.S,msaMode==4,vocabOffset,vocabSize);
 
   };
 
