@@ -66,6 +66,14 @@ def default_recipe(model, *, job=None, msa_mode=None, profile_mode=None):
             and profile_mode != "mean"
         ):
             recipe.update(msa_mode="query_only", profile_mode="position")
+    if job and job.get("sequences"):
+        total_tokens = sum(
+            len(next(iter(entity.values())).get("sequence", ""))
+            for entity in job["sequences"]
+            if isinstance(entity, dict) and entity
+        )
+        if total_tokens > 280 or (model == "opendde" and total_tokens > 220):
+            recipe["msa_rows"] = min(recipe["msa_rows"], 256)
     if msa_mode is not None:
         recipe["msa_mode"] = msa_mode
     if profile_mode is not None:

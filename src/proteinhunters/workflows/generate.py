@@ -1175,6 +1175,8 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             }
         )
         write(directory / "cycle.json", cycles[-1])
+    if args.cycles == 0:
+        best_score, best_sequence, best_cycle = initial[ranking], sequence, 0
     record.update(
         best_score=best_score if best_sequence else None,
         best_sequence=best_sequence,
@@ -2299,7 +2301,9 @@ def main(argv=None):
     args.binder_length = length_max
     requested_length = args.binder_length
     if args.binder_type in ("dna", "rna"):
-        if not args.nampnn_entrypoint:
+        if not args.nampnn_entrypoint and not (
+            args.workflow == "hallucination" and args.cycles == 0
+        ):
             available = False
             if args.mpnn_native and Path(args.mpnn_native).is_file():
                 weights = Path(
@@ -2396,7 +2400,12 @@ def main(argv=None):
         not math.isfinite(args.gumbel_scale) or args.gumbel_scale <= 0
     ):
         parser.error("Gumbel scale must be positive and finite")
-    if min(args.cycles, args.mpnn_samples) < 1 or args.generation_recycles < 0:
+    min_cycles = 0 if args.workflow == "hallucination" else 1
+    if (
+        args.cycles < min_cycles
+        or args.mpnn_samples < 1
+        or args.generation_recycles < 0
+    ):
         parser.error("Invalid cycle, recycle or MPNN sample count")
     if args.mpnn_draws is not None:
         if args.mpnn_draws < args.mpnn_samples:
@@ -2783,7 +2792,7 @@ def main(argv=None):
             mpnn,
             timing,
             parallel=args.worker_startup == "parallel",
-            start_mpnn=native_mpnn is None,
+            start_mpnn=native_mpnn is None and args.cycles > 0,
             native_mpnn=native_mpnn,
         ):
             for index in range(args.designs):

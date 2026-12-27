@@ -486,6 +486,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Preset(s) to evaluate (default: all)",
     )
     parser.add_argument(
+        "--cdr-positions",
+        help="1-indexed CDR ranges (e.g. 26-33,51-58,97-109) to compute cdr_contact_fraction from holo.cif",
+    )
+    parser.add_argument(
         "--json", action="store_true", help="Print machine-readable JSON"
     )
     args = parser.parse_args(argv)
@@ -507,6 +511,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     records = _load_records(args.run_dir)
+    if args.cdr_positions:
+        for rec in records:
+            sp = rec.get("structure_path") or rec.get("cif_path")
+            if sp and Path(sp).is_file():
+                rec.update(measure_cdr_contact_fraction(sp, args.cdr_positions))
     summary = summarize_presets(records, args.preset)
     if args.json:
         print(json.dumps(summary, indent=2))
