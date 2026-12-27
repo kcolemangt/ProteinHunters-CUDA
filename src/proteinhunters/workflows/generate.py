@@ -185,10 +185,19 @@ def export_designs(
         design.mkdir(parents=True, exist_ok=True)
         write(design / "prediction_input.json", clean(binder_job(template, sequence)))
         (design / "generated.fasta").write_text(">binder\n" + sequence + "\n")
+        scoring_model = row.get("scoring_model")
+        row_involved = row.get("involved_models")
+        if isinstance(row_involved, str):
+            row_involved = [row_involved]
+        involved = list(
+            dict.fromkeys(m for m in (model, *(row_involved or ()), scoring_model) if m)
+        )
         write(
             design / "configuration.json",
             {
                 "model": model,
+                **({"scoring_model": scoring_model} if scoring_model else {}),
+                "involved_models": involved,
                 "target_components_unchanged_sha256": target_hash,
                 "run_id": row.get("run_id"),
                 "cycle": row.get("cycle"),
@@ -844,6 +853,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         record["hallucination_seconds"] = hallucination_record["seconds"]
         record["hallucination_steps"] = args.hallucination_steps
     cycles, accepted = [], []
+    lineage_models = [args.model]
     best_score, best_sequence, best_cycle, best_preferred = -math.inf, None, -1, False
 
     strands = binder_strands(template)
@@ -900,6 +910,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         directory.mkdir()
 
         scoring_model = cycle_model(args, cycle)
+        cycle_involved = list(dict.fromkeys([*lineage_models, scoring_model]))
         folder = folders[scoring_model]
 
         bias = ""
@@ -1106,6 +1117,8 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
                         "mpnn_model_type": model_type,
                         "alanine_percentage": candidate["ala"],
                         "selection_metric": ranking,
+                        "scoring_model": scoring_model,
+                        "involved_models": list(cycle_involved),
                         "apo_checked": candidate["apo_checked"],
                         **(
                             {
@@ -1156,6 +1169,8 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             )
         if selected is not None:
             current = selected
+            if scoring_model not in lineage_models:
+                lineage_models.append(scoring_model)
             for key in ("iptm", "ipsae", "plddt"):
                 record[f"cycle_{cycle + 1}_{key}"] = selected[key]
             record[f"cycle_{cycle + 1}_sequence"] = selected["seq"]

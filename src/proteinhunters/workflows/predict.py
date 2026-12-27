@@ -67,8 +67,51 @@ def write(path, value):
     Path(path).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
 
+def _clean_model_name(value):
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
 def originating_model(config):
-    return config.get("model", config.get("recipe", {}).get("model"))
+    recipe = config.get("recipe")
+    raw = config.get("model")
+    if raw is None and isinstance(recipe, dict):
+        raw = recipe.get("model")
+    return _clean_model_name(raw)
+
+
+def involved_models(config):
+    """Ordered unique list of models that generated, carried forward, or scored a design."""
+    models = []
+    origin = originating_model(config)
+    if origin:
+        models.append(origin)
+    if "involved_models" in config and config["involved_models"] is not None:
+        raw = config["involved_models"]
+        if not isinstance(raw, (list, tuple)) or any(
+            _clean_model_name(item) is None for item in raw
+        ):
+            raise ValueError(
+                "configuration.json 'involved_models' must be a list of nonempty model names"
+            )
+        extra = [_clean_model_name(item) for item in raw]
+    else:
+        extra = []
+    for key in ("scoring_model", "assessment_model"):
+        val = config.get(key)
+        if val is not None:
+            name = _clean_model_name(val)
+            if name is None:
+                raise ValueError(
+                    f"configuration.json {key!r} must be a nonempty model name"
+                )
+            extra.append(name)
+    for name in extra:
+        if name not in models:
+            models.append(name)
+    return models
 
 
 def select_validation_model(designs, model, role):
@@ -125,10 +168,16 @@ def check_design(design, model, role):
     origin = originating_model(config)
     if not origin:
         raise ValueError("Every export must identify its originating model")
-    actual_role = "self" if origin == model else "independent"
+    involved = involved_models(config)
+    actual_role = "self" if model in involved else "independent"
     if role != "auto" and role != actual_role:
+        source_desc = (
+            f"{origin} (involved models: {', '.join(involved)})"
+            if len(involved) > 1
+            else origin
+        )
         raise ValueError(
-            f"{model} cannot perform {role} validation for a design from {origin}. "
+            f"{model} cannot perform {role} validation for a design from {source_desc}. "
             "Use --role auto for this model or choose a model that matches the requested role."
         )
     if job.get("bondedAtomPairs") and model not in BONDED_READERS:
@@ -149,6 +198,7 @@ def check_design(design, model, role):
         )
     validation = {
         "originating_model": origin,
+        "involved_models": involved,
         "prediction_model": model,
         "role": actual_role,
         "post_redesign": False,
@@ -410,8 +460,10 @@ def build_parser():
         "--role",
         choices=("auto", "self", "independent"),
         default="auto",
-        help="Auto labels each result by its design and validation models (default). "
-        "Self selects the originating model. Independent requires a different model.",
+        help="Auto labels each result as self if the validator appears in the design's "
+        "recorded model lineage, otherwise independent (default). Self selects the "
+        "originating model when --model is omitted, or accepts any involved model when "
+        "named explicitly. Independent requires a model outside the recorded lineage.",
     )
     validation.add_argument(
         "--seed",
