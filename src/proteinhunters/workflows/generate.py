@@ -1301,8 +1301,12 @@ def ignored_search_options(parser, args, argv):
         return []
     typed = set()
     for token in argv:
+        if token == "--":
+            break
         if token.startswith("--"):
             resolved = parser._parse_optional(token.split("=", 1)[0])
+            if isinstance(resolved, list):
+                resolved = resolved[0] if len(resolved) == 1 else None
             if resolved is not None and resolved[0] is not None:
                 typed.add(resolved[0].dest)
     return [
