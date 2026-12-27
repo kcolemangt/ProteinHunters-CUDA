@@ -180,8 +180,8 @@ not the mathematical derivative of the discrete argmax operation.
 ESMFold2 supports `detached`, `query_only` and `query_grad` MSA modes. ESMFold2 Fast
 has no query MSA encoder and supports `detached` only. Both expose the supported
 per-position profile modes. These are available controls; selecting a new default
-requires matched computational validation. See the
-[conditioning implementation update](native-conditioning-20261216.md).
+requires matched computational validation (see the
+[conditioning guide](conditioning.md)).
 
 ## Ligand masking during hallucination
 

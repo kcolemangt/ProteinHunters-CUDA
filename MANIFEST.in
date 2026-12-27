@@ -3,6 +3,7 @@ recursive-include licenses *.txt
 recursive-include skills *.md
 recursive-include docs *.md *.json *.png *.svg *.json.gz
 recursive-include tools *.py *.sh
+include tools/mpnn-source.json
 recursive-include native_overlay *
 recursive-include examples *.py *.json *.md *.fasta *.cif
 recursive-include tests *.py *.json *.csv *.pdb *.npz

@@ -149,6 +149,12 @@ def check(directory, *, public=False):
                 != manifest["commit"]
             ):
                 raise ValueError("Native commit object differs from upstream.json")
+        if (root + "tools/setup_mpnn.sh") in members and (
+            root + "tools/mpnn-source.json"
+        ) not in members:
+            raise ValueError(
+                "Source archive contains tools/setup_mpnn.sh without tools/mpnn-source.json"
+            )
         for name in wheel.namelist():
             if (
                 name.startswith("proteinhunters/")
