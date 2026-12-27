@@ -120,8 +120,10 @@ int main(int argc, char** argv) {
   g::STREAM = STREAM;
   g::init(); g::setTf32(tf32); g::BF16=bf16; g::WEIGHT_GRADS=weightGrads;g::af3::COMPACT_DESIGN_ACTIVATIONS=activationCacheMb>0;
   if(activationCacheMb)g::ARENA.growable();
+  const std::string dialectFamily =
+      (family == "openfold3") ? "openbind0" : (family == "protenix1") ? "protenix2" : family;
   M.loadBundle(bundle, "", [&](const std::map<std::string, std::vector<long long>>& shapes) {
-    lf::weights::Shapes S; S.shape = shapes; return lf::weights::af3WeightLines(family, S); });
+    lf::weights::Shapes S; S.shape = shapes; return lf::weights::af3WeightLines(dialectFamily, S); });
   M.load(input);
   const bool chai = M.flag("trunk.dialect.chaiTokenEmbedding");
   if (chai) {

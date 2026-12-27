@@ -304,17 +304,18 @@ def score_fold(
     recycles,
     seed=1,
     soft_input=None,
+    partial_diffusion=None,
     retention="standard",
     cache=None,
 ):
     """Fold one binder sequence; with `cache`, fold each distinct request once.
 
     Prediction is deterministic in (sequence, template, seed, budget). Soft inputs
-    carry per-call state and are never cached.
+    and partial diffusion carry per-call state and are never cached.
     """
     job = binder_job(template, sequence)
     key = None
-    if cache is not None and soft_input is None:
+    if cache is not None and soft_input is None and partial_diffusion is None:
         input_hash = hashlib.sha256(
             json.dumps(clean(job), sort_keys=True, allow_nan=False).encode()
         ).hexdigest()
@@ -326,6 +327,9 @@ def score_fold(
     raw = (json.dumps(clean(job), indent=2, allow_nan=False) + "\n").encode()
     if retention == "debug":
         (output / "prediction_input.json").write_bytes(raw)
+    predict_kwargs = {}
+    if partial_diffusion is not None:
+        predict_kwargs["partial_diffusion"] = partial_diffusion
     result = worker.predict(
         raw,
         output / "native",
@@ -334,6 +338,7 @@ def score_fold(
         steps=200,
         samples=1,
         soft_input=soft_input,
+        **predict_kwargs,
     )
     structure, metrics = publish_fold(result, output, "holo", retention=retention)
     candidate = {
@@ -796,6 +801,21 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
     if not isinstance(folders, dict):
         folders = {args.model: folders}
     folder = folders[args.model]
+    partial_structure = getattr(args, "partial_diffusion_structure", None)
+    partial_t = getattr(args, "partial_diffusion_t", None)
+    partial_diffusion = (
+        {
+            "structure": str(partial_structure),
+            "t": 0.5 if partial_t is None else float(partial_t),
+        }
+        if partial_structure is not None
+        else None
+    )
+    initial_kwargs = (
+        {"partial_diffusion": partial_diffusion}
+        if partial_diffusion is not None
+        else {}
+    )
     initial = scorer(
         folder,
         template,
@@ -803,6 +823,7 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
         run / "initial",
         recycles=args.generation_recycles,
         soft_input=soft_input,
+        **initial_kwargs,
         retention=retention,
     )
     if retention == "debug":
@@ -1249,6 +1270,8 @@ COMMON_OPTIONS = frozenset(
         "--cdr-positions",
         "--framework-template",
         "--framework-template-chain",
+        "--partial-diffusion-structure",
+        "--partial-diffusion-t",
         "--designs",
         "--cycles",
         "--cycling-init",
@@ -1647,6 +1670,22 @@ def build_parser():
         help="feed each cycle's selected structure back as a template for "
         "the binder chain in the next cycle's folds. A search aid "
         "only; assessor conditioning is configured separately.",
+    )
+    cycling.add_argument(
+        "--partial-diffusion-structure",
+        "--partial_diffusion_structure",
+        type=Path,
+        help="PDB/mmCIF seed structure for Cycle-0 partial diffusion "
+        "(starts denoising at noise fraction --partial-diffusion-t instead of pure noise)",
+    )
+    cycling.add_argument(
+        "--partial-diffusion-t",
+        "--partial_diffusion_t",
+        type=float,
+        default=None,
+        help="noise fraction in (0, 1] for partial diffusion (default 0.5 when "
+        "--partial-diffusion-structure is given; smaller stays closer to the seed scaffold, "
+        "1.0 is full de novo diffusion)",
     )
     cycling.add_argument(
         "--apo-select",
@@ -2489,6 +2528,20 @@ def main(argv=None):
             raise ValueError("Motif selections require --motif-structure")
         if args.motif_structure and not args.motif_residues:
             raise ValueError("--motif-structure requires --motif-residues")
+        if args.partial_diffusion_t is not None:
+            if not (0.0 < args.partial_diffusion_t <= 1.0):
+                raise ValueError(
+                    f"--partial-diffusion-t must be in (0, 1], got {args.partial_diffusion_t}"
+                )
+            if (
+                args.partial_diffusion_t < 1.0
+                and args.partial_diffusion_structure is None
+            ):
+                raise ValueError(
+                    "--partial-diffusion-t < 1.0 requires --partial-diffusion-structure"
+                )
+        if args.partial_diffusion_structure is not None and args.model == "esmfold2":
+            raise ValueError("ESMFold2 does not support partial diffusion")
         motif = (
             Motif.read(
                 args.motif_structure,

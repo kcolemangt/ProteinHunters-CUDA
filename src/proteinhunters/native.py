@@ -382,6 +382,7 @@ class NativeSession:
         schedule="geometric",
         soft_input=None,
         structural_template=None,
+        partial_diffusion=None,
         retain_features=None,
     ):
         if any(type(v) is not int for v in (seed, recycles, steps, samples)):
@@ -409,6 +410,12 @@ class NativeSession:
             raise ValueError("Expected an AF3 job with sequences")
         if self.is_ef2 and structural_template is not None:
             raise ValueError("ESMFold2 does not support structural templates")
+        if self.is_ef2 and partial_diffusion is not None:
+            raise ValueError("ESMFold2 does not support partial diffusion")
+        if partial_diffusion is not None:
+            pt = float(partial_diffusion["t"])
+            if not (0.0 < pt <= 1.0):
+                raise ValueError(f"partial_diffusion t must be in (0, 1], got {pt}")
         alignments = ef2_alignments(document) if self.is_ef2 else []
         soft_text = None
         soft_base_substitutions = []
@@ -461,6 +468,19 @@ class NativeSession:
             (output / "structural-template-source.cif").write_text(
                 structural_template["mmcif"]
             )
+        partial_arguments, partial_metadata = [], None
+        if partial_diffusion is not None and float(partial_diffusion["t"]) < 1.0:
+            from proteinhunters.partial_diffusion import write_partial_diffusion_coords
+
+            partial_coords_path = output / "partial_coords.txt"
+            partial_metadata = write_partial_diffusion_coords(
+                document, partial_diffusion["structure"], partial_coords_path
+            )
+            partial_metadata["t"] = float(partial_diffusion["t"])
+            partial_arguments = [
+                f"--partial-diffusion-t={partial_metadata['t']:g}",
+                "--partial-diffusion-coords=" + str(partial_coords_path),
+            ]
         try:
             self.start()
         except BaseException as error:
@@ -496,6 +516,7 @@ class NativeSession:
             else [f"--recycles={recycles}", f"--samples={samples}"]
         )
         command += template_arguments
+        command += partial_arguments
         if retain_features and not self.is_ef2:
             command.append("--save-input=" + str(output / "prepared_features"))
         alignment_hashes = []
@@ -532,6 +553,8 @@ class NativeSession:
             record["soft_base_substitutions"] = soft_base_substitutions
         if template_metadata is not None:
             record["structural_template"] = template_metadata
+        if partial_metadata is not None:
+            record["partial_diffusion"] = partial_metadata
         if self.is_ef2:
             record["alignment_sha256"] = alignment_hashes
         status = output / "native.json"
