@@ -116,10 +116,14 @@ MSA depth and objective; each single context must still fit the selected GPU.
 
 `--msa-mode auto` is the default. Generation preserves supplied inline alignments
 and checks the shared cache for missing protein target alignments. On a cache
-miss it sends the target sequence to the configured provider, which defaults to
-ColabFold. Use `--msa-mode single` to skip searches or `--msa-mode search` to
-replace target unpaired alignments. The binder sequence stays out of target MSA
-searches. Alignments are unpaired across independent target chains.
+miss it prints a notice to `stderr` (sequence length and server URL, never the
+sequence) and sends the target sequence to the configured provider, which
+defaults to ColabFold (`https://api.colabfold.com`). Use `--msa-mode single` to
+skip searches, `--msa-mode cache-only` (or `--offline` / `PROTEINHUNTERS_OFFLINE=1`)
+to allow only cached or inline target alignments and fail closed before any
+remote upload, or `--msa-mode search` to replace target unpaired alignments.
+The binder sequence stays out of target MSA searches. Alignments are unpaired
+across independent target chains.
 
 ```sh
 proteinhunters-generate --input targets.json --model esmfold2 --exact \

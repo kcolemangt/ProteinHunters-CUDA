@@ -10,7 +10,9 @@ import pytest
 
 from proteinhunters.job_spec import build
 from proteinhunters.msa import MSASearch, target_msas, validate_a3m
-from proteinhunters.workflows.generate import build_parser
+from proteinhunters.msa import main as msa_main
+from proteinhunters.workflows import generate
+from proteinhunters.workflows.generate import build_parser, validate_msa_options
 
 
 def client(tmp_path, monkeypatch, **kwargs):
@@ -158,3 +160,280 @@ def test_refresh_bypasses_valid_cache_and_validates_replacement(tmp_path, monkey
     search.refresh = True
     _, record = search.fetch("ACDE", tmp_path / "refresh")
     assert not record["cache_hit"] and calls == ["ACDE", "ACDE"]
+
+
+def _fake_msa_binary(tmp_path, *, mode="ok"):
+    binary = tmp_path / f"msa-search-{mode}"
+    if mode == "fail":
+        body = "import sys; sys.exit(7)\n"
+    elif mode == "timeout":
+        body = "import time; time.sleep(5)\n"
+    else:
+        body = (
+            "import json, sys\nfrom pathlib import Path\n"
+            "q = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--sequence='))\n"
+            "Path(sys.argv[1]).write_text(json.dumps({'sequences': [{'protein': {'sequence': q, 'unpairedMsa': '>q\\n' + q + '\\n'}}]}))\n"
+        )
+    binary.write_text(f"#!{sys.executable}\n{body}")
+    binary.chmod(0o755)
+    return binary
+
+
+def _hallucination_argv(output, *extra):
+    return [
+        "--workflow",
+        "hallucination",
+        "--model",
+        "boltz2",
+        "--target-seq",
+        "ACDEFGHIK",
+        "--binder-length",
+        "12",
+        "--binary",
+        "b",
+        "--weights-root",
+        "w",
+        "--featurizer",
+        "f",
+        "--gradient-binary",
+        "g",
+        "--mpnn-python",
+        "p",
+        "--mpnn-entrypoint",
+        "e",
+        "--output",
+        str(output),
+        *extra,
+    ]
+
+
+def test_allow_remote_false_hits_valid_cache_without_subprocess_or_notice(
+    tmp_path, monkeypatch, capsys
+):
+    search, calls = client(tmp_path, monkeypatch)
+    expected, _ = search.fetch("MKTWSECRETSEQ", tmp_path / "seed")
+    assert calls == ["MKTWSECRETSEQ"]
+
+    offline = MSASearch(None, cache=tmp_path / "cache", allow_remote=False)
+    monkeypatch.setattr(
+        offline, "_search", lambda *a, **kw: pytest.fail("must not invoke _search")
+    )
+    a3m, record = offline.fetch("MKTWSECRETSEQ", tmp_path / "hit")
+    assert a3m == expected and record["cache_hit"] is True
+    assert not (tmp_path / "hit").exists()
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("mode", ["miss", "corrupt", "null_a3m", "refresh", "no_cache"])
+def test_allow_remote_false_fails_closed_before_subprocess_without_leaking_sequence(
+    tmp_path, monkeypatch, mode
+):
+    secret = "MKTWSECRETANTIGEN"
+    if mode in ("corrupt", "null_a3m", "refresh"):
+        seed, _ = client(tmp_path, monkeypatch)
+        seed.fetch(secret, tmp_path / "seed")
+    if mode in ("corrupt", "null_a3m"):
+        path = next((tmp_path / "cache").rglob("*.json"))
+        entry = json.loads(path.read_text())
+        if mode == "null_a3m":
+            entry["a3m"] = None
+        else:
+            entry["a3m"] = ">bad\nAAAA\n"
+            entry["sha256"] = hashlib.sha256(entry["a3m"].encode()).hexdigest()
+        path.write_text(json.dumps(entry))
+
+    offline = MSASearch(
+        None,
+        cache=None if mode == "no_cache" else tmp_path / "cache",
+        refresh=(mode == "refresh"),
+        allow_remote=False,
+    )
+    monkeypatch.setattr(
+        offline, "_search", lambda *a, **kw: pytest.fail("must not invoke _search")
+    )
+    with pytest.raises(RuntimeError, match="cache_key=") as exc:
+        offline.fetch(secret, tmp_path / "blocked")
+    msg = str(exc.value)
+    assert secret not in msg and "--msa-mode single" in msg
+    assert not (tmp_path / "blocked").exists()
+
+
+def test_remote_search_notice_redacts_sequence_and_skips_preflight_errors(
+    tmp_path, capsys
+):
+    secret = "MKTWPRIVATEANTIGEN"
+    binary = _fake_msa_binary(tmp_path)
+    server = "https://msa.example.org"
+    search = MSASearch(binary, cache=tmp_path / "cache", server=server)
+
+    # Pre-existing output directory fails before logging an upload notice
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    with pytest.raises(FileExistsError):
+        search.fetch(secret, existing)
+    assert capsys.readouterr().err == ""
+
+    a3m, first = search.fetch(secret, tmp_path / "first")
+    err_first = capsys.readouterr().err
+    assert not first["cache_hit"] and validate_a3m(a3m, secret) == 1
+    assert server in err_first and f"{len(secret)} aa" in err_first
+    assert "PROTEINHUNTERS_OFFLINE=1" in err_first and "--msa-mode single" in err_first
+    assert secret not in err_first
+
+    _, second = search.fetch(secret, tmp_path / "second")
+    assert second["cache_hit"] is True and capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("mode", "timeout", "match"),
+    [("fail", 30, "exit code 7"), ("timeout", 0.05, "timed out")],
+)
+def test_remote_search_subprocess_errors_do_not_leak_sequence(
+    tmp_path, mode, timeout, match
+):
+    secret = "MKTWPRIVATEANTIGEN"
+    binary = _fake_msa_binary(tmp_path, mode=mode)
+    search = MSASearch(binary, cache=tmp_path / "cache", timeout=timeout)
+    with pytest.raises(RuntimeError, match=match) as exc:
+        search.fetch(secret, tmp_path / mode)
+    assert secret not in str(exc.value)
+    assert exc.value.__cause__ is None and exc.value.__suppress_context__ is True
+
+
+@pytest.mark.parametrize(
+    ("env", "extra_args", "match"),
+    [
+        ({}, ["--offline", "--msa-mode", "search"], "cannot be combined"),
+        (
+            {"PROTEINHUNTERS_OFFLINE": "1"},
+            ["--msa-mode", "search"],
+            "cannot be combined",
+        ),
+        (
+            {"PROTEINHUNTERS_OFFLINE": "true"},
+            ["--msa-mode", "search"],
+            "cannot be combined",
+        ),
+        ({}, ["--msa-mode", "cache-only", "--msa-refresh"], "cannot be combined"),
+        ({}, ["--offline", "--msa-refresh"], "cannot be combined"),
+    ],
+)
+def test_cli_rejects_incompatible_offline_and_msa_flags(
+    tmp_path, monkeypatch, capsys, env, extra_args, match
+):
+    monkeypatch.delenv("PROTEINHUNTERS_OFFLINE", raising=False)
+    for key, val in env.items():
+        monkeypatch.setenv(key, val)
+
+    args = build_parser().parse_args(
+        ["--model", "boltz2", "--output", str(tmp_path / "out"), *extra_args]
+    )
+    with pytest.raises(ValueError, match=match):
+        validate_msa_options(args)
+
+    with pytest.raises(SystemExit) as stop:
+        generate.main(_hallucination_argv(tmp_path / "cli_out", *extra_args))
+    assert stop.value.code == 2
+    assert match in capsys.readouterr().err
+    assert not (tmp_path / "cli_out").exists()
+
+
+def test_standalone_msa_cli_honors_offline_env_and_cache_only(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.delenv("PROTEINHUNTERS_OFFLINE", raising=False)
+    base = ["--model", "boltz2", "--output", "out"]
+    assert build_parser().parse_args(base).offline is False
+    assert (
+        build_parser().parse_args([*base, "--msa-mode", "cache-only"]).msa_mode
+        == "cache-only"
+    )
+    monkeypatch.setenv("PROTEINHUNTERS_OFFLINE", "YES")
+    assert build_parser().parse_args(base).offline is True
+    monkeypatch.setenv("PROTEINHUNTERS_OFFLINE", "0")
+    assert build_parser().parse_args(base).offline is False
+
+    # PROTEINHUNTERS_OFFLINE=1 alone blocks standalone msa.py dispatch and rejects --refresh
+    monkeypatch.setenv("PROTEINHUNTERS_OFFLINE", "1")
+    dispatched = []
+    monkeypatch.setattr(MSASearch, "_search", lambda *a, **kw: dispatched.append(a))
+    with pytest.raises(RuntimeError, match="cache_key="):
+        msa_main(
+            [
+                "--sequence",
+                "ACDE",
+                "--binary",
+                str(tmp_path / "missing"),
+                "--output",
+                str(tmp_path / "env-miss"),
+                "--cache",
+                str(tmp_path / "cache"),
+            ]
+        )
+    assert dispatched == []
+    with pytest.raises(SystemExit):
+        msa_main(
+            [
+                "--sequence",
+                "ACDE",
+                "--binary",
+                str(tmp_path / "missing"),
+                "--output",
+                str(tmp_path / "env-refresh"),
+                "--refresh",
+            ]
+        )
+
+    # Populated cache still hits cleanly under --cache-only
+    monkeypatch.delenv("PROTEINHUNTERS_OFFLINE", raising=False)
+    monkeypatch.undo()
+    binary = _fake_msa_binary(tmp_path)
+    MSASearch(binary, cache=tmp_path / "cache").fetch("ACDE", tmp_path / "seed")
+    capsys.readouterr()
+    msa_main(
+        [
+            "--sequence",
+            "ACDE",
+            "--binary",
+            str(tmp_path / "missing"),
+            "--output",
+            str(tmp_path / "cli-hit"),
+            "--cache",
+            str(tmp_path / "cache"),
+            "--cache-only",
+        ]
+    )
+    assert json.loads(capsys.readouterr().out)["provenance"]["cache_hit"] is True
+
+
+@pytest.mark.parametrize(
+    ("env", "extra_args", "expected_allow_remote"),
+    [
+        ({}, [], True),
+        ({}, ["--msa-mode", "cache-only"], False),
+        ({}, ["--offline"], False),
+        ({"PROTEINHUNTERS_OFFLINE": "1"}, [], False),
+    ],
+)
+def test_generate_main_passes_allow_remote_to_msa_search(
+    tmp_path, monkeypatch, env, extra_args, expected_allow_remote
+):
+    import subprocess
+
+    monkeypatch.delenv("PROTEINHUNTERS_OFFLINE", raising=False)
+    for key, val in env.items():
+        monkeypatch.setenv(key, val)
+    seen = {}
+
+    class StopAfterMsaInit(Exception):
+        pass
+
+    def fake_msa_search(*args, **kwargs):
+        seen.update(kwargs)
+        raise StopAfterMsaInit
+
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: "GPU-fixture")
+    monkeypatch.setattr("proteinhunters.msa.MSASearch", fake_msa_search)
+    with pytest.raises(StopAfterMsaInit):
+        generate.main(_hallucination_argv(tmp_path / "run", *extra_args))
+    assert seen["allow_remote"] is expected_allow_remote

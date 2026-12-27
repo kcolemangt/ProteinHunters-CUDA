@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +22,10 @@ from urllib.parse import urlsplit
 DEFAULT_SERVER = "https://api.colabfold.com"
 DEFAULT_CACHE = Path.home() / ".cache" / "proteinhunters" / "msa"
 LETTERS = frozenset("ACDEFGHIKLMNPQRSTVWYX")
+
+
+def env_truthy(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def normalize_sequence(sequence):
@@ -94,6 +99,7 @@ class MSASearch:
         database_id="colabfold-current",
         timeout=1200,
         refresh=False,
+        allow_remote=True,
     ):
         parsed = urlsplit(server)
         if (
@@ -118,6 +124,7 @@ class MSASearch:
         self.server = server.rstrip("/")
         self.database_id = database_id
         self.timeout, self.refresh = timeout, refresh
+        self.allow_remote = bool(allow_remote)
 
     def identity(self, sequence):
         return {
@@ -145,9 +152,11 @@ class MSASearch:
                 try:
                     entry = json.loads(path.read_text())
                     if (
-                        entry["identity"] != identity
+                        not isinstance(entry, dict)
+                        or not isinstance(entry.get("a3m"), str)
+                        or entry.get("identity") != identity
                         or hashlib.sha256(entry["a3m"].encode()).hexdigest()
-                        != entry["sha256"]
+                        != entry.get("sha256")
                     ):
                         raise ValueError("MSA cache identity or checksum mismatch")
                     rows = validate_a3m(entry["a3m"], sequence)
@@ -162,6 +171,20 @@ class MSASearch:
                         "server": self.server,
                         "database_id": self.database_id,
                     }
+            if not self.allow_remote:
+                if self.refresh:
+                    reason = "refresh was requested"
+                elif invalid:
+                    reason = "cached entry is invalid"
+                elif path is None:
+                    reason = "MSA cache is disabled"
+                else:
+                    reason = "no cached alignment was found"
+                raise RuntimeError(
+                    f"Offline/cache-only MSA mode blocked remote search ({reason}; "
+                    f"cache_key={key[:12]}). Populate the MSA cache "
+                    "(or pass --msa-mode single to proteinhunters-generate)."
+                )
             text, search = self._search(sequence, output)
             rows = validate_a3m(text, sequence)
             digest = hashlib.sha256(text.encode()).hexdigest()
@@ -190,6 +213,12 @@ class MSASearch:
             }
 
     def _search(self, sequence, output):
+        if not self.allow_remote:
+            raise RuntimeError(
+                "Offline/cache-only MSA mode blocked remote search. "
+                "Populate the MSA cache "
+                "(or pass --msa-mode single to proteinhunters-generate)."
+            )
         if (
             self.binary is None
             or not self.binary.is_file()
@@ -207,14 +236,34 @@ class MSASearch:
             "--msa-server=" + self.server,
         ]
         started = time.perf_counter()
-        with (output / "search.log").open("x") as log:
-            subprocess.run(
-                command,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                check=True,
-                timeout=self.timeout,
+        log_path = output / "search.log"
+        with log_path.open("x") as log:
+            print(
+                f"[msa] Requesting remote MSA search ({len(sequence)} aa) from "
+                f"{self.server} (use --offline / PROTEINHUNTERS_OFFLINE=1, or "
+                "--msa-mode single/cache-only in proteinhunters-generate, "
+                "to prevent remote uploads).",
+                file=sys.stderr,
+                flush=True,
             )
+            try:
+                subprocess.run(
+                    command,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=True,
+                    timeout=self.timeout,
+                )
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError(
+                    f"Remote MSA search failed with exit code {exc.returncode} "
+                    f"(server={self.server}, log={log_path})"
+                ) from None
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(
+                    f"Remote MSA search timed out after {self.timeout}s "
+                    f"(server={self.server}, log={log_path})"
+                ) from None
         job = json.loads(result.read_text())
         proteins = [e["protein"] for e in job.get("sequences", []) if "protein" in e]
         if (
@@ -278,13 +327,27 @@ def main(argv=None):
     parser.add_argument("--server", default=DEFAULT_SERVER)
     parser.add_argument("--database-id", default="colabfold-current")
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument(
+        "--cache-only",
+        "--offline",
+        dest="cache_only",
+        action="store_true",
+        default=env_truthy("PROTEINHUNTERS_OFFLINE"),
+        help="fail closed on cache miss instead of querying the remote MSA server "
+        "(also enabled by PROTEINHUNTERS_OFFLINE=1)",
+    )
     args = parser.parse_args(argv)
+    if args.cache_only and args.refresh:
+        parser.error(
+            "--cache-only/--offline (or PROTEINHUNTERS_OFFLINE=1) cannot be combined with --refresh"
+        )
     text, record = MSASearch(
         args.binary,
         cache=args.cache,
         server=args.server,
         database_id=args.database_id,
         refresh=args.refresh,
+        allow_remote=not args.cache_only,
     ).fetch(args.sequence, args.output)
     print(json.dumps({"a3m": text, "provenance": record}, indent=2))
 
