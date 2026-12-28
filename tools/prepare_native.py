@@ -204,8 +204,12 @@ def _fetch_overlay(root, manifest, source):
             check=False,
         )
         git(checkout, "add", "--force", "--all")
-        if git(checkout, "write-tree") != expected_tree:
-            raise ValueError("Patched native source tree does not match upstream.json")
+        actual_tree = git(checkout, "write-tree")
+        if actual_tree != expected_tree:
+            raise ValueError(
+                "Patched native source tree does not match upstream.json "
+                f"(got {actual_tree}, expected {expected_tree})"
+            )
         subprocess.run(
             [
                 "git",
