@@ -93,3 +93,33 @@ def test_an_unknown_model_lists_the_available_ones(capsys, tmp_path):
     error = refused(argv, capsys, tmp_path)
     assert "unknown --model 'no_such_model'" in error
     assert "boltz2" in error
+
+
+def test_ignored_search_options_supports_both_argparse_return_shapes(monkeypatch):
+    parser, args, argv = parsed(
+        ["--workflow", "cycling", "--hallucination-st=0", "--learning-rate", "0.2"]
+    )
+    expected = ["--hallucination-steps", "--hallucination-lr"]
+    # Current interpreter's argparse._parse_optional() (list of 4-tuples on 3.12.14+ / 3.13+)
+    assert generate.ignored_search_options(parser, args, argv) == expected
+
+    # Pre-3.12.14 argparse._parse_optional() (single 3-tuple or None)
+    original = parser._parse_optional
+
+    def legacy_parse_optional(token):
+        result = original(token)
+        if isinstance(result, list):
+            if len(result) == 1:
+                action, option_string, _sep, explicit_arg = result[0]
+                return (action, option_string, explicit_arg)
+            return None
+        return result
+
+    monkeypatch.setattr(parser, "_parse_optional", legacy_parse_optional)
+    assert generate.ignored_search_options(parser, args, argv) == expected
+    assert (
+        generate.ignored_search_options(
+            parser, args, ["--workflow", "cycling", "--", "--hallucination-lr", "0.2"]
+        )
+        == []
+    )
