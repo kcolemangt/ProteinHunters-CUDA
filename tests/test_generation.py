@@ -201,7 +201,9 @@ def test_reference_compactness_preference_is_preserved(tmp_path, monkeypatch):
     assert inputs[0] != inputs[1]
     assert len(accepted) == 4
     for row in accepted:
-        assert set(row) - {"apo_checked"} <= set(generate.MAIN_COLUMNS)
+        assert set(row) - {"apo_checked", "scoring_model", "involved_models"} <= set(
+            generate.MAIN_COLUMNS
+        )
         assert row["binder_plddt"] == 0.82
         assert row["complex_plddt"] == 0.9
         assert row["binder_length"] == len(row["binder_seq"])
