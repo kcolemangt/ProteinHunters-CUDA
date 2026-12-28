@@ -55,3 +55,37 @@ def test_corrupt_download_is_not_published(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="verification"):
         weights.fetch(tmp_path, "test", "test/weights.bin.zst", "1" * 40)
     assert not list((tmp_path / "af3am-test").iterdir())
+
+
+def test_every_model_and_dependency_has_licence_metadata():
+    from proteinhunters.model_catalog import (
+        DEPENDENCIES,
+        DEPENDENCY_LICENCES,
+        LICENCES,
+        MODELS,
+    )
+
+    assert set(LICENCES) == set(MODELS)
+    for model, (licence, url) in LICENCES.items():
+        assert isinstance(licence, str) and licence, f"Missing licence for {model}"
+        assert isinstance(url, str) and url.startswith("https://"), (
+            f"Missing URL for {model}"
+        )
+
+    referenced_deps = {dep[0] for deps in DEPENDENCIES.values() for dep in deps}
+    assert referenced_deps <= set(DEPENDENCY_LICENCES)
+    for dep in referenced_deps:
+        licence, url = DEPENDENCY_LICENCES[dep]
+        assert isinstance(licence, str) and licence, f"Missing licence for {dep}"
+        assert isinstance(url, str) and url.startswith("https://"), (
+            f"Missing URL for {dep}"
+        )
+
+
+def test_fetch_weights_prints_licence_pointers(capsys):
+    weights.print_licence_notice("esmfold2")
+    out = capsys.readouterr().out
+    assert "Model esmfold2: MIT" in out
+    assert "https://huggingface.co/biohub/ESMFold2" in out
+    assert "Dependency esmc: MIT" in out
+    assert "https://huggingface.co/biohub/ESMC-6B" in out

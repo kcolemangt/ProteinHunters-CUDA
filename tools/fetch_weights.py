@@ -13,7 +13,14 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from proteinhunters.model_catalog import BASE, COMPANIONS, DEPENDENCIES, MODELS
+from proteinhunters.model_catalog import (
+    BASE,
+    COMPANIONS,
+    DEPENDENCIES,
+    DEPENDENCY_LICENCES,
+    LICENCES,
+    MODELS,
+)
 
 
 def digest(path):
@@ -92,6 +99,18 @@ def resolve_models(spec):
     return names
 
 
+def print_licence_notice(model):
+    licence, url = LICENCES.get(model, (None, None))
+    if licence and url:
+        print(f"Model {model}: {licence} — review publisher terms at {url}")
+    for dep_name, _, _ in DEPENDENCIES.get(model, []):
+        dep_licence, dep_url = DEPENDENCY_LICENCES.get(dep_name, (None, None))
+        if dep_licence and dep_url:
+            print(
+                f"  Dependency {dep_name}: {dep_licence} — review publisher terms at {dep_url}"
+            )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -106,6 +125,7 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     for model in selected:
+        print_licence_notice(model)
         native, remote, revision = MODELS[model]
         for dependency in DEPENDENCIES.get(model, []):
             fetch(args.weights_root, *dependency)
