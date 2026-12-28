@@ -234,3 +234,12 @@ def test_skill_guide_options_links_and_commands_are_valid():
     assert broken_links(text, base=SKILL.parent) == []
     assert len(fenced_generate_commands(text)) >= 3
     assert unparsable_commands(text) == []
+
+
+def test_every_relative_docs_link_exists():
+    broken = {}
+    for doc in sorted((ROOT / "docs").glob("*.md")):
+        missing = broken_links(doc.read_text(encoding="utf-8"), base=doc.parent)
+        if missing:
+            broken[doc.name] = missing
+    assert broken == {}

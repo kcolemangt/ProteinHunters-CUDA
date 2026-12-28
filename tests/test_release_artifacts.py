@@ -178,3 +178,25 @@ def test_in_tree_native_source_is_validated_and_rejects_compiled_binaries(tmp_pa
         check(build("bin", {"native/colabfold-cuda/cf-af3": b"ELF"}))
     with pytest.raises(ValueError, match="Unexpected local assets"):
         check(build("mpnn", {"native/LigandMPNN/run.py": b"print(1)\n"}))
+
+
+def test_source_archive_with_setup_mpnn_requires_mpnn_source_json(artifacts):
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    manifest_lines = (root / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
+    assert (root / "tools" / "mpnn-source.json").is_file()
+    assert "include tools/mpnn-source.json" in manifest_lines
+    with pytest.raises(ValueError, match=r"tools/mpnn-source\.json"):
+        check(artifacts(source_changes={"tools/setup_mpnn.sh": b"#!/bin/sh\n"}))
+    assert (
+        check(
+            artifacts(
+                source_changes={
+                    "tools/setup_mpnn.sh": b"#!/bin/sh\n",
+                    "tools/mpnn-source.json": b"{}\n",
+                }
+            )
+        )["name"]
+        == "proteinhunters-cuda"
+    )

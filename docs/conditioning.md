@@ -148,7 +148,7 @@ implicitly. Native model row limits still apply, and feature preparation records
 alignment trimming. Search provenance is saved in `msa.json`, and the resolved
 alignments are frozen into `input.json` and exported target specifications.
 
-The [VHH control audit](vhh-controls.md) found inaccurate full-ESMFold2 structures
+VHH control checks found inaccurate full-ESMFold2 structures
 with supplied MSAs in native fast mode. `--exact` recovered both experimental
 VHH frameworks to about 0.52 Å RMSD on those controls. Use that precision for
 full ESMFold2 with MSAs while the fast-path issue remains unresolved.
