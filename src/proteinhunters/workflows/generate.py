@@ -63,6 +63,7 @@ from proteinhunters.metrics import (
 from proteinhunters.model_catalog import COMPANIONS, SOFT_MODELS
 from proteinhunters.mpnn import MpnnSession
 from proteinhunters.mpnn_native import MpnnNativeSession
+from proteinhunters.msa import env_truthy
 from proteinhunters.native import NativeSession
 from proteinhunters.nucleic_redesign import redesign_nucleic, reverse_complement
 from proteinhunters.objectives import TargetPlan, score_contexts
@@ -1298,6 +1299,7 @@ COMMON_OPTIONS = frozenset(
         "--hallucination-recipe",
         "--no-fix-interface",
         "--msa-mode",
+        "--offline",
         "--exact",
         "--seed",
         "--gpu",
@@ -1566,10 +1568,18 @@ def build_parser():
     alignment = parser.add_argument_group("target MSAs")
     alignment.add_argument(
         "--msa-mode",
-        choices=("single", "auto", "search"),
+        choices=("auto", "cache-only", "search", "single"),
         default="auto",
-        help="auto (default) searches missing protein target MSAs through the configured provider; "
+        help="auto (default) uses cached MSAs and queries the configured provider "
+        "(default ColabFold) on cache misses unless --offline is set; "
+        "cache-only requires cached or inline target MSAs; "
         "search replaces target unpaired MSAs; single skips searching",
+    )
+    alignment.add_argument(
+        "--offline",
+        action="store_true",
+        default=env_truthy("PROTEINHUNTERS_OFFLINE"),
+        help="forbid remote MSA uploads on cache misses (also enabled by PROTEINHUNTERS_OFFLINE=1)",
     )
     alignment.add_argument(
         "--msa-search-binary",
@@ -2250,6 +2260,21 @@ def build_parser():
     return parser
 
 
+def validate_msa_options(args):
+    offline = bool(getattr(args, "offline", False)) or env_truthy(
+        "PROTEINHUNTERS_OFFLINE"
+    )
+    if offline and args.msa_mode == "search":
+        raise ValueError(
+            "--offline (or PROTEINHUNTERS_OFFLINE=1) cannot be combined with --msa-mode search"
+        )
+    if (args.msa_mode == "cache-only" or offline) and args.msa_refresh:
+        raise ValueError(
+            "--msa-refresh cannot be combined with --msa-mode cache-only or --offline"
+        )
+    return offline
+
+
 def validate_quality_thresholds(args):
     if any(
         value is not None and not 0 <= value <= 1
@@ -2341,6 +2366,10 @@ def main(argv=None):
         parser.error("MPNN seed must be non-negative")
     try:
         validate_quality_thresholds(args)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        offline = validate_msa_options(args)
     except ValueError as error:
         parser.error(str(error))
     if not all(
@@ -2724,6 +2753,7 @@ def main(argv=None):
                 database_id=args.msa_database_id,
                 timeout=args.msa_timeout,
                 refresh=args.msa_refresh,
+                allow_remote=args.msa_mode != "cache-only" and not offline,
             )
             template, msa_records = target_msas(
                 template,
