@@ -33,6 +33,7 @@ from proteinhunters.metrics import (
     native_plddt,
 )
 from proteinhunters.model_catalog import MODELS
+from proteinhunters.msa import env_truthy
 from proteinhunters.native import NativeSession, sha256
 from proteinhunters.objectives import TargetPlan, score_contexts
 
@@ -245,18 +246,39 @@ def prepare_antibody_validation(job, config, args, *, template_free=False):
         or args.framework_template_positions
         or args.template_free_check
     )
-    if not antibody or args.model in EF2_FEATURE:
+    if not antibody:
         if requested:
             raise ValueError(
                 "Antibody template validation options require an antibody and an all-atom validator model"
             )
         return job, {}
+    if args.model in EF2_FEATURE:
+        if requested:
+            raise ValueError(
+                "Antibody template validation options require an antibody and an all-atom validator model"
+            )
+        if "protein" not in job["sequences"][0]:
+            raise ValueError("Antibody validation requires protein binder chain A")
+        result = copy.deepcopy(job)
+        protein = result["sequences"][0]["protein"]
+        protein["unpairedMsa"] = ""
+        protein["pairedMsa"] = ""
+        protein.pop("unpairedMsaPath", None)
+        protein.pop("pairedMsaPath", None)
+        protein["templates"] = []
+        return result, {
+            "antibody_msa": "single_sequence",
+            "antibody_conditioning": "single_sequence_only",
+            "template_free_secondary": False,
+        }
     if "protein" not in job["sequences"][0]:
         raise ValueError("Antibody validation requires protein binder chain A")
     result = copy.deepcopy(job)
     protein = result["sequences"][0]["protein"]
     protein["unpairedMsa"] = ""
     protein["pairedMsa"] = ""
+    protein.pop("unpairedMsaPath", None)
+    protein.pop("pairedMsaPath", None)
     info = {"antibody_msa": "single_sequence", "template_free_secondary": template_free}
     if args.no_framework_template or template_free:
         protein["templates"] = []
@@ -317,6 +339,63 @@ def prepare_antibody_validation(job, config, args, *, template_free=False):
         ).hexdigest(),
         "cdr_positions": specification,
     }
+
+
+def validate_msa_options(args):
+    """Fail closed on contradictory target MSA / offline flags for validation."""
+    offline = bool(
+        getattr(args, "offline", False) or env_truthy("PROTEINHUNTERS_OFFLINE")
+    )
+    msa_mode = getattr(args, "msa_mode", "saved")
+    msa_refresh = bool(getattr(args, "msa_refresh", False))
+    if offline and msa_mode == "search":
+        raise ValueError(
+            "--offline (or PROTEINHUNTERS_OFFLINE=1) cannot be combined with --msa-mode search"
+        )
+    if (msa_mode == "cache-only" or offline) and msa_refresh:
+        raise ValueError(
+            "--msa-refresh cannot be combined with --msa-mode cache-only or --offline"
+        )
+    if msa_mode in ("saved", "single") and msa_refresh:
+        raise ValueError("--msa-refresh requires --msa-mode auto or search")
+    return offline
+
+
+def prepare_target_msa_validation(job, args, output):
+    """Apply the requested target MSA policy to a validated in-memory job."""
+    msa_mode = getattr(args, "msa_mode", "saved")
+    if msa_mode == "saved":
+        return job, {"target_msa_mode": "saved"}
+    if msa_mode == "single":
+        result = copy.deepcopy(job)
+        for entity in result["sequences"][len(binder_strands(result)) :]:
+            protein = entity.get("protein")
+            if protein is None:
+                continue
+            protein["unpairedMsa"] = ""
+            protein["pairedMsa"] = ""
+            protein.pop("unpairedMsaPath", None)
+            protein.pop("pairedMsaPath", None)
+        return result, {"target_msa_mode": "single"}
+    offline = validate_msa_options(args)
+    from proteinhunters.msa import MSASearch, target_msas
+
+    search = MSASearch(
+        getattr(args, "msa_search_binary", None),
+        cache=getattr(args, "msa_cache", None),
+        server=getattr(args, "msa_server", "https://api.colabfold.com"),
+        database_id=getattr(args, "msa_database_id", "colabfold-current"),
+        timeout=getattr(args, "msa_timeout", 1200),
+        refresh=bool(getattr(args, "msa_refresh", False)),
+        allow_remote=msa_mode != "cache-only" and not offline,
+    )
+    updated, records = target_msas(
+        job,
+        search,
+        Path(output) / "msa",
+        force_search=msa_mode == "search",
+    )
+    return updated, {"target_msa_mode": msa_mode, "target_msas": records}
 
 
 def publish_fold(result, output, name, *, retention="standard"):
@@ -519,6 +598,72 @@ def build_parser():
         help="Also refold each antibody finalist without its framework template, using the same validator worker and seed",
     )
 
+    alignment = parser.add_argument_group(
+        "target MSAs",
+        "Control target MSA reuse, single-sequence stripping, or cache/search lookup during validation",
+    )
+    alignment.add_argument(
+        "--msa-mode",
+        choices=("saved", "auto", "cache-only", "search", "single"),
+        default="saved",
+        help="saved (default) reuses target MSAs from prediction_input.json unchanged; "
+        "single strips target MSAs for single-sequence validation; "
+        "auto keeps inline target MSAs and fetches missing ones from cache or remote search unless --offline is set; "
+        "cache-only requires cached or inline target MSAs; "
+        "search replaces target unpaired MSAs",
+    )
+    alignment.add_argument(
+        "--offline",
+        action="store_true",
+        default=env_truthy("PROTEINHUNTERS_OFFLINE"),
+        help="forbid remote MSA uploads on cache misses (also enabled by PROTEINHUNTERS_OFFLINE=1)",
+    )
+    alignment.add_argument(
+        "--msa-search-binary",
+        default=os.environ.get("PROTEINHUNTERS_MSA_BINARY"),
+        help="path to msa-search executable (default: checkout layout or PROTEINHUNTERS_MSA_BINARY)",
+    )
+    alignment.add_argument(
+        "--msa-server",
+        default=os.environ.get(
+            "PROTEINHUNTERS_MSA_SERVER", "https://api.colabfold.com"
+        ),
+        help="MSA search API server URL (default: https://api.colabfold.com)",
+    )
+    alignment.add_argument(
+        "--msa-database-id",
+        default="colabfold-current",
+        help="database identity included in the cache key; cached alignments stay frozen until refresh",
+    )
+    alignment.add_argument(
+        "--msa-cache",
+        type=Path,
+        default=Path(
+            os.environ.get(
+                "PROTEINHUNTERS_MSA_CACHE", Path.home() / ".cache/proteinhunters/msa"
+            )
+        ),
+        help="directory for cached target MSAs (default: ~/.cache/proteinhunters/msa)",
+    )
+    alignment.add_argument(
+        "--no-msa-cache",
+        dest="msa_cache",
+        action="store_const",
+        const=None,
+        help="disable reading and writing the shared MSA cache",
+    )
+    alignment.add_argument(
+        "--msa-refresh",
+        action="store_true",
+        help="re-query the MSA server even when a cached alignment exists",
+    )
+    alignment.add_argument(
+        "--msa-timeout",
+        type=float,
+        default=1200,
+        help="timeout in seconds for each MSA search request (default 1200)",
+    )
+
     runtime = parser.add_argument_group(
         "runtime and paths",
         "Artifact retention, batching and worker path overrides",
@@ -626,6 +771,24 @@ def _run_multi_validator(args, models):
             sub_argv.append("--no-framework-template")
         if args.template_free_check:
             sub_argv.append("--template-free-check")
+        if getattr(args, "msa_mode", "saved") != "saved":
+            sub_argv.extend(["--msa-mode", args.msa_mode])
+        if getattr(args, "offline", False):
+            sub_argv.append("--offline")
+        if getattr(args, "msa_search_binary", None):
+            sub_argv.extend(["--msa-search-binary", str(args.msa_search_binary)])
+        if getattr(args, "msa_server", None):
+            sub_argv.extend(["--msa-server", str(args.msa_server)])
+        if getattr(args, "msa_database_id", None):
+            sub_argv.extend(["--msa-database-id", str(args.msa_database_id)])
+        if getattr(args, "msa_cache", None) is None:
+            sub_argv.append("--no-msa-cache")
+        else:
+            sub_argv.extend(["--msa-cache", str(args.msa_cache)])
+        if getattr(args, "msa_refresh", False):
+            sub_argv.append("--msa-refresh")
+        if getattr(args, "msa_timeout", None) is not None:
+            sub_argv.extend(["--msa-timeout", str(args.msa_timeout)])
         if args.weights_root:
             sub_argv.extend(["--weights-root", str(args.weights_root)])
         try:
@@ -700,6 +863,10 @@ def main(argv=None):
     ) and not args.framework_template:
         parser.error("Framework template selections require --framework-template")
     try:
+        validate_msa_options(args)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
         requested = parse_validation_models(args.model, getattr(args, "models", None))
     except ValueError as error:
         parser.error(str(error))
@@ -772,6 +939,8 @@ def main(argv=None):
                     job, conditioning = prepare_antibody_validation(
                         job, config, args, template_free=secondary
                     )
+                    job, msa_info = prepare_target_msa_validation(job, args, output)
+                    conditioning.update(msa_info)
                     validation.update(conditioning)
                     write(output / "validation_input.json", job)
                     write(output / "validation_conditioning.json", conditioning)

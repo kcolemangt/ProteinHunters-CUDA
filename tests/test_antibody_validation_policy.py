@@ -123,11 +123,52 @@ def test_old_exports_can_supply_parent_framework_explicitly():
 def test_non_antibody_and_other_models_keep_their_existing_input():
     job = build(binder_sequence="ACDEFG", targets=["GGG"])
     assert predict.prepare_antibody_validation(job, {}, options()) == (job, {})
-    assert predict.prepare_antibody_validation(
+    ef2_job, ef2_info = predict.prepare_antibody_validation(
         job, {"binder_type": "antibody"}, options(model="esmfold2")
-    ) == (job, {})
+    )
+    assert ef2_job == job
+    assert ef2_info == {
+        "antibody_msa": "single_sequence",
+        "antibody_conditioning": "single_sequence_only",
+        "template_free_secondary": False,
+    }
     with pytest.raises(ValueError, match="require an antibody"):
         predict.prepare_antibody_validation(job, {}, options(template_free_check=True))
+
+
+def test_antibody_ef2_validation_strips_binder_msa_and_templates():
+    from proteinhunters.native import ef2_alignments
+
+    job, config = fixture()
+    job["sequences"][0]["protein"]["unpairedMsaPath"] = "binder.a3m"
+    job["sequences"][0]["protein"]["pairedMsaPath"] = "binder-paired.a3m"
+    job["sequences"][1]["protein"]["unpairedMsa"] = ">q\nGGG\n>h1\nGGG\n"
+    before = copy.deepcopy(job)
+
+    prepared, info = predict.prepare_antibody_validation(
+        job, config, options(model="esmfold2")
+    )
+    assert job == before
+    binder = prepared["sequences"][0]["protein"]
+    assert binder["unpairedMsa"] == ""
+    assert binder["pairedMsa"] == ""
+    assert "unpairedMsaPath" not in binder
+    assert "pairedMsaPath" not in binder
+    assert binder["templates"] == []
+    assert prepared["sequences"][1:] == job["sequences"][1:]
+    assert info == {
+        "antibody_msa": "single_sequence",
+        "antibody_conditioning": "single_sequence_only",
+        "template_free_secondary": False,
+    }
+    alignments = ef2_alignments(prepared)
+    assert alignments[0] == f">query\n{binder['sequence']}\n"
+    assert alignments[1] == ">q\nGGG\n>h1\nGGG\n"
+
+    with pytest.raises(ValueError, match="all-atom validator model"):
+        predict.prepare_antibody_validation(
+            job, config, options(model="esmfold2", template_free_check=True)
+        )
 
 
 def test_sparse_template_mapping_survives_changed_cdr_identities():

@@ -354,3 +354,118 @@ def test_legacy_configuration_without_involved_models_remains_compatible(tmp_pat
         )
     )
     assert predict.check_design(tmp_path, "opendde", "auto")[4]["role"] == "self"
+
+
+def test_predict_target_msa_modes_and_offline_guards(tmp_path):
+    from proteinhunters.msa import MSASearch
+
+    job = {
+        "sequences": [
+            {
+                "protein": {
+                    "id": "A",
+                    "sequence": "ACDE",
+                    "unpairedMsa": "",
+                    "pairedMsa": "",
+                    "templates": [],
+                }
+            },
+            {
+                "protein": {
+                    "id": "B",
+                    "sequence": "EFGH",
+                    "unpairedMsa": ">q\nEFGH\n>h1\nEFGH\n",
+                    "pairedMsa": ">p\nEFGH\n",
+                    "unpairedMsaPath": "target.a3m",
+                    "templates": [],
+                }
+            },
+        ]
+    }
+    saved_job, saved_info = predict.prepare_target_msa_validation(
+        job, Namespace(msa_mode="saved"), tmp_path
+    )
+    assert saved_job == job
+    assert saved_info == {"target_msa_mode": "saved"}
+
+    single_job, single_info = predict.prepare_target_msa_validation(
+        job, Namespace(msa_mode="single"), tmp_path
+    )
+    assert single_info == {"target_msa_mode": "single"}
+    assert single_job["sequences"][1]["protein"]["unpairedMsa"] == ""
+    assert single_job["sequences"][1]["protein"]["pairedMsa"] == ""
+    assert "unpairedMsaPath" not in single_job["sequences"][1]["protein"]
+    assert job["sequences"][1]["protein"]["unpairedMsa"] == ">q\nEFGH\n>h1\nEFGH\n"
+
+    # Populate MSA cache and verify cache-only lookup fills missing target MSA without network
+    cache = tmp_path / "msa-cache"
+    search = MSASearch(None, cache=cache, allow_remote=False)
+    identity = search.identity("EFGH")
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    a3m = ">q\nEFGH\n>hit\nEFGH\n"
+    entry_path = cache / key[:2] / f"{key}.json"
+    entry_path.parent.mkdir(parents=True, exist_ok=True)
+    entry_path.write_text(
+        json.dumps(
+            {
+                "identity": identity,
+                "a3m": a3m,
+                "sha256": hashlib.sha256(a3m.encode()).hexdigest(),
+            }
+        )
+    )
+    bare_job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "ACDE", "unpairedMsa": ""}},
+            {"protein": {"id": "B", "sequence": "EFGH", "unpairedMsa": ""}},
+        ]
+    }
+    args = Namespace(
+        msa_mode="cache-only",
+        offline=True,
+        msa_search_binary=None,
+        msa_cache=cache,
+        msa_server="https://api.colabfold.com",
+        msa_database_id="colabfold-current",
+        msa_timeout=60.0,
+        msa_refresh=False,
+    )
+    cached_job, cached_info = predict.prepare_target_msa_validation(
+        bare_job, args, tmp_path / "run1"
+    )
+    assert cached_job["sequences"][1]["protein"]["unpairedMsa"] == a3m
+    assert cached_job["sequences"][0]["protein"]["unpairedMsa"] == ""
+    assert cached_info["target_msa_mode"] == "cache-only"
+    assert cached_info["target_msas"][0]["cache_hit"] is True
+
+    # Cache miss in cache-only mode fails closed
+    miss_job = {
+        "sequences": [
+            {"protein": {"id": "A", "sequence": "ACDE", "unpairedMsa": ""}},
+            {
+                "protein": {
+                    "id": "B",
+                    "sequence": "WXYZ".replace("Z", "A"),
+                    "unpairedMsa": "",
+                }
+            },
+        ]
+    }
+    with pytest.raises(RuntimeError, match="Offline/cache-only MSA mode"):
+        predict.prepare_target_msa_validation(miss_job, args, tmp_path / "run2")
+
+    # Contradictory CLI flags fail closed
+    with pytest.raises(ValueError, match="cannot be combined with --msa-mode search"):
+        predict.validate_msa_options(
+            Namespace(msa_mode="search", offline=True, msa_refresh=False)
+        )
+    with pytest.raises(
+        ValueError, match="cannot be combined with --msa-mode cache-only"
+    ):
+        predict.validate_msa_options(
+            Namespace(msa_mode="cache-only", offline=False, msa_refresh=True)
+        )
+    with pytest.raises(ValueError, match="requires --msa-mode auto or search"):
+        predict.validate_msa_options(
+            Namespace(msa_mode="saved", offline=False, msa_refresh=True)
+        )
