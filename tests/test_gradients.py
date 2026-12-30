@@ -116,6 +116,51 @@ def test_activation_reuse_allows_all_atom_models(tmp_path, monkeypatch):
     assert "--activation-cache-mb=8192" in commands[0]
 
 
+def test_activation_reuse_auto_mode(tmp_path, monkeypatch):
+    import subprocess
+
+    commands = []
+    original = subprocess.Popen
+
+    def launch(command, **kwargs):
+        commands.append(command)
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    with worker(tmp_path, activation_cache_mb="auto") as session:
+        session.evaluate(np.ones((2, 20), dtype=np.float32) / 20)
+    assert "--activation-cache-mb=auto" in commands[0]
+
+    # Auto cleanly disables itself for recycles > 0 and ESMFold2 instead of raising
+    (tmp_path / "r").mkdir()
+    recycled = worker(tmp_path / "r", activation_cache_mb="auto", recycles=1)
+    assert recycled.activation_cache_mb == 0
+    ef2_dir = tmp_path / "e"
+    ef2_dir.mkdir()
+    ef2_feat = ef2_dir / "features"
+    ef2_feat.mkdir()
+    (ef2_feat / "model.idx").write_text("m meta/tokens 2\nm meta/msa_depth 1\n")
+    (ef2_feat / "model.bin").write_bytes(b"0")
+    ef2_weights = ef2_dir / "weights"
+    ef2_weights.mkdir()
+    (ef2_weights / "esmfold2.bin.zst").write_bytes(b"weights")
+    esm_dir = ef2_dir / "esmc"
+    esm_dir.mkdir()
+    (esm_dir / "esmc.bin.zst").write_bytes(b"esmc")
+    stub = tmp_path / "stub"
+    ef2 = GradientSession(
+        stub,
+        ef2_weights,
+        ef2_feat,
+        ef2_dir / "out",
+        tokens=2,
+        model="esmfold2",
+        esm_bundle=esm_dir,
+        activation_cache_mb="auto",
+    )
+    assert ef2.activation_cache_mb == 0
+
+
 def test_ef2_zero_recycles_overrides_native_checkpoint_default(tmp_path, monkeypatch):
     import subprocess
 

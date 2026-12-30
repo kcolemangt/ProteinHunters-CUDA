@@ -9,7 +9,7 @@
     "file_map": {
       "allatom/src/design_soft.cuh": "af3/src/design_soft.cuh"
     },
-    "result_tree": "50347ab7ec904aa37f40bb73070671dd6311faab"
+    "result_tree": "5c555e6f8945af830bba7ae0f7ebd3e1cb4fc46b"
   },
   "source_directory": "native/colabfold-cuda",
   "upstream": {

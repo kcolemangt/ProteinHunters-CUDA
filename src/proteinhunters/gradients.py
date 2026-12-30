@@ -285,11 +285,16 @@ class GradientSession:
             raise ValueError("recycles must be non-negative")
         self.recycles = int(recycles)
         self.detach_recycle_state = bool(detach_recycle_state)
-        if type(activation_cache_mb) is not int or activation_cache_mb < 0:
-            raise ValueError("activation_cache_mb must be a nonnegative integer")
-        if activation_cache_mb and (ef2 or self.recycles):
+        if activation_cache_mb == "auto":
+            self.activation_cache_mb = 0 if (ef2 or self.recycles) else "auto"
+        elif type(activation_cache_mb) is not int or activation_cache_mb < 0:
+            raise ValueError(
+                "activation_cache_mb must be 'auto' or a nonnegative integer"
+            )
+        elif activation_cache_mb and (ef2 or self.recycles):
             raise ValueError("Activation reuse requires a zero-recycle all-atom model")
-        self.activation_cache_mb = activation_cache_mb
+        else:
+            self.activation_cache_mb = activation_cache_mb
         self.vocab_offset = int(vocab_offset)
         self.vocab_size = int(vocab_size)
 
@@ -602,7 +607,9 @@ class GradientSession:
             command.append("--tf32")
         if self.bf16:
             command.append("--bf16")
-        if self.activation_cache_mb:
+        if self.activation_cache_mb == "auto":
+            command.append("--activation-cache-mb=auto")
+        elif self.activation_cache_mb:
             command.append(f"--activation-cache-mb={int(self.activation_cache_mb)}")
         if self.cuda_graph:
             command.append("--cuda-graph")

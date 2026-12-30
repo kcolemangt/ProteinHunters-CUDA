@@ -734,7 +734,9 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             },
             w_apo=getattr(args, "hallucination_w_apo", None) or 0.0,
             ligand_masked_steps=getattr(args, "hallucination_ligand_masked_steps", 0),
-            activation_cache_mb=getattr(args, "hallucination_activation_cache_mb", 0),
+            activation_cache_mb=getattr(
+                args, "hallucination_activation_cache_mb", "auto"
+            ),
             recipe={
                 **default_recipe(
                     args.model,
@@ -1868,12 +1870,30 @@ def build_parser():
         default=None,
         help="design-search gradient precision; default bf16",
     )
+
+    def _parse_activation_cache_mb(value):
+        if str(value).strip().lower() == "auto":
+            return "auto"
+        try:
+            parsed = int(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(
+                "must be 'auto' or a nonnegative integer (MiB)"
+            ) from exc
+        if parsed < 0:
+            raise argparse.ArgumentTypeError(
+                "must be 'auto' or a nonnegative integer (MiB)"
+            )
+        return parsed
+
     halluc.add_argument(
         "--hallucination-activation-cache-mb",
-        type=int,
-        default=0,
-        help="GPU memory budget in MiB to reuse forward activations during "
-        "backward; zero-recycle Boltz-2 only. Default 0 recomputes activations.",
+        type=_parse_activation_cache_mb,
+        default="auto",
+        help="GPU memory budget in MiB (or 'auto', default) to reuse forward "
+        "activations during backward for zero-recycle all-atom models. "
+        "'auto' uses up to min(48 GiB, 60%% of free VRAM) while leaving at "
+        "least 12 GiB free; pass 0 to disable caching.",
     )
     halluc.add_argument(
         "--hallucination-preparation-seed",

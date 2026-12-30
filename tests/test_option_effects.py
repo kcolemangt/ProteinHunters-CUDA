@@ -153,7 +153,7 @@ CASES = [
     ("--hallucination-precision", "hallucination", ["--hallucination-precision", "fp32"], (),
      recipe_field("bf16"), True, False),
     ("--hallucination-activation-cache-mb", "hallucination", ["--hallucination-activation-cache-mb", "512"], (),
-     hallucinate_field("activation_cache_mb"), 0, 512),
+     hallucinate_field("activation_cache_mb"), "auto", 512),
     ("--interface-cutoff", "hallucination", ["--interface-cutoff", "6.5"], (),
      lambda run: [c["cutoff"] for c in run.all_calls("interface_residues")], [4.0] * 2, [6.5] * 2),
     ("--mpnn-model", "percent_x", ["--mpnn-model", "protein_mpnn"], (),

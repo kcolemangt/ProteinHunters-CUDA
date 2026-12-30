@@ -67,7 +67,7 @@ static void writeExact(int fd,const void* p,size_t bytes){const char* q=(const c
 int main(int argc, char** argv) {
   const int response=dup(1); if(response<0||dup2(2,1)<0)return 2;
 
-  size_t activationCacheMb=0; bool profileStages=false;
+  size_t activationCacheMb=0; bool autoActivationCache=false; bool profileStages=false;
   std::string designBinCenters;
   int msaMode=1, profileMode=0, vocabOffset=0, vocabSize=20;
   int failed = 0; std::string output="design-probe"; bool tf32=false, bf16=false, weightGrads=false; int device=0; bool useGraph=false, describe=false, skipTemplates=false; int recycles=0;
@@ -81,7 +81,10 @@ int main(int argc, char** argv) {
     if (!strncmp(argv[i], binOption, sizeof(binOption)-1)) designBinCenters=argv[i]+sizeof(binOption)-1;
     if (!strcmp(argv[i], "--detach-recycle-state")) detachRecycleState = true;
     if (!strcmp(argv[i], "--cuda-graph")) useGraph=true;
-    if (!strncmp(argv[i], "--activation-cache-mb=", 22)) activationCacheMb=std::stoull(argv[i]+22);
+    if (!strncmp(argv[i], "--activation-cache-mb=", 22)) {
+      if (!strcmp(argv[i] + 22, "auto")) autoActivationCache = true;
+      else activationCacheMb = std::stoull(argv[i] + 22);
+    }
     if (!strcmp(argv[i], "--profile-stages")) profileStages=true;
     if (!strcmp(argv[i], "--describe")) describe=true;
     if (!strcmp(argv[i], "--diagnose-no-templates")) skipTemplates=true;
@@ -113,13 +116,15 @@ int main(int argc, char** argv) {
   }
   if(recycles < 0)throw std::runtime_error("Recycles must be nonnegative");
   if(activationCacheMb && (recycles || weightGrads))throw std::runtime_error("Activation reuse requires zero recycles and frozen weights");
+  if(autoActivationCache && (recycles || weightGrads)) autoActivationCache = false;
   if(activationCacheMb>SIZE_MAX/((size_t)1<<20))throw std::runtime_error("Activation cache budget is too large");
+  const bool useActivationCache = activationCacheMb > 0 || autoActivationCache;
   if(profileStages)useGraph=false;
   GK(cudaSetDevice(device));
   CB(cublasCreate(&H)); CB(cublasSetStream(H, STREAM));
   g::STREAM = STREAM;
   g::init(); g::setTf32(tf32); g::BF16=bf16; g::WEIGHT_GRADS=weightGrads;g::af3::COMPACT_DESIGN_ACTIVATIONS=!weightGrads;
-  if(activationCacheMb)g::ARENA.growable();
+  if(useActivationCache)g::ARENA.growable();
   const std::string dialectFamily =
       (family == "openfold3") ? "openbind0" : (family == "protenix1") ? "protenix2" : family;
   M.loadBundle(bundle, "", [&](const std::map<std::string, std::vector<long long>>& shapes) {
@@ -451,8 +456,12 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
   bool captureBlocks=false,holdMsa=false,wantBackward=false;
   StageProfile profiler;profiler.enabled=profileStages;
   size_t freeBytes,totalBytes;GK(cudaMemGetInfo(&freeBytes,&totalBytes));
-  const size_t reserveBytes=std::max((size_t)8<<30,nn*(size_t)te.C*sizeof(g::real)*128);
-  const size_t cacheBudget=std::min(activationCacheMb*((size_t)1<<20),freeBytes>reserveBytes?freeBytes-reserveBytes:(size_t)0);
+  const size_t reserveBytes=std::max((size_t)(autoActivationCache?12:8)<<30,nn*(size_t)te.C*sizeof(g::real)*128);
+  const size_t availBytes=freeBytes>reserveBytes?freeBytes-reserveBytes:(size_t)0;
+  const size_t requestedBytes=autoActivationCache
+      ? std::min((size_t)48<<30,(size_t)((double)freeBytes*0.60))
+      : activationCacheMb*((size_t)1<<20);
+  const size_t cacheBudget=std::min(requestedBytes,availBytes);
   size_t cacheBytes=0;bool cacheReported=false;
   std::vector<g::af3::PairformerSave> pfSaved(nPf);
   std::vector<g::af3::MsaSave> msaSaved(nMsa);
@@ -653,7 +662,7 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
     }else{forward();if(command==1)backward();}
     GK(cudaGetLastError());GK(cudaStreamSynchronize(STREAM));
     profiler.report();
-    if(wantBackward&&!cacheReported&&(activationCacheMb||profileStages)){
+    if(wantBackward&&!cacheReported&&(useActivationCache||profileStages)){
       int pc=0,mc=0;for(auto x:pfCached)pc+=x;for(auto x:msaCached)mc+=x;
       fprintf(stderr,"ACTIVATION_CACHE pairformer=%d/%d msa=%d/%d retained_bytes=%zu budget_bytes=%zu arena_bytes=%zu\n",pc,nPf,mc,nMsa,cacheBytes,cacheBudget,g::ARENA.held());cacheReported=true;
     }

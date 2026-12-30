@@ -192,9 +192,12 @@ def hallucinate(
         preparation_seed = seed
     if type(preparation_seed) is not int or preparation_seed < 0:
         raise ValueError("preparation_seed must be a nonnegative integer")
-    if type(activation_cache_mb) is not int or activation_cache_mb < 0:
-        raise ValueError("activation_cache_mb must be a nonnegative integer")
-    if activation_cache_mb and model in EF2_FEATURE:
+    if activation_cache_mb == "auto":
+        if model in EF2_FEATURE:
+            activation_cache_mb = 0
+    elif type(activation_cache_mb) is not int or activation_cache_mb < 0:
+        raise ValueError("activation_cache_mb must be 'auto' or a nonnegative integer")
+    elif activation_cache_mb and model in EF2_FEATURE:
         raise ValueError("Activation reuse requires a zero-recycle all-atom model")
     if (
         type(steps) is not int
@@ -254,7 +257,9 @@ def hallucinate(
     output.mkdir(parents=True, exist_ok=False)
 
     recipe = dict(default_recipe(model, job=original) if recipe is None else recipe)
-    if activation_cache_mb and recipe.get("recycles", 0):
+    if activation_cache_mb == "auto" and recipe.get("recycles", 0):
+        activation_cache_mb = 0
+    elif activation_cache_mb and recipe.get("recycles", 0):
         raise ValueError("Activation reuse requires a zero-recycle all-atom model")
     if set(recipe) != set(BOLTZDESIGN_PPI):
         raise ValueError(

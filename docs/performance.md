@@ -57,11 +57,32 @@ On this input, ProteinHunters-CUDA ran warm prediction **12.8× faster** than pu
 Protein-Hunter and **9.6× faster** than public BoltzDesign1, and its BF16 forward + backward
 distogram step ran **4.5× faster** than BoltzDesign1's FP32 step.
 
-## Optional Boltz-2 backward acceleration
+## Default compact activation reuse across all-atom models (`auto`)
 
-`--hallucination-activation-cache-mb` enables bounded activation reuse for zero-recycle
-Boltz-2 backpropagation (default `0` keeps recomputation). Measured with a 60 GiB cache on
-A100 80 GB, BF16, zero design recycles (five warm CUDA-graph calls):
+`--hallucination-activation-cache-mb` defaults to `auto` for zero-recycle all-atom
+backpropagation (pass `0` to disable and force full recomputation; `esmfold2` /
+`esmfold2_fast` and `recycles > 0` automatically resolve `auto` to `0`). In `auto` mode,
+`design_server` budgets up to `min(48 GiB, 60% of free VRAM)` while always reserving at least
+12 GiB free, and drops 5 weight-gradient-only tensors (`xn`, `act`, `og`, `cn`) into scratch
+when weights are frozen (~15% less cache VRAM than uncompacted saves).
+
+Measured on A100 80 GB PCIe, BF16, zero design recycles, CUDA graphs, fixed 234-residue input
+(120-residue binder + 114-residue PD-L1, 5 warm steps after 2 untimed warm-ups, exact
+`loss_diff = 0.0` across models):
+
+| Model | Blocks cached (`auto`) | Retained VRAM | Step speedup (`cache=0` → `auto`) | Grad cosine |
+|---|---|---:|---:|---:|
+| `boltz2` | 62/64 Pairformer + 4/4 MSA | 43.8 GiB | **1.41×** (`0.660 s → 0.469 s`) | `0.999979` |
+| `openbind0` (`openfold3`) | 48/48 Pairformer + 4/4 MSA | 33.5 GiB | **1.45×** | `0.999965` |
+| `protenix1` | 48/48 Pairformer + 4/4 MSA | 33.5 GiB | **1.43×** (`0.368 s` vs `0.526 s` idle baseline) | `0.999976` |
+| `rosettafold3` | 48/48 Pairformer + 4/4 MSA | 35.5 GiB | **1.43×** (`0.400 s` vs `0.572 s` idle baseline) | `0.999933` |
+| `chai1` | 30/48 Pairformer + 4/4 MSA | 36.5 GiB | **1.27×** | `0.999995` |
+| `mol1` | 15–16/48 Pairformer + 4/4 MSA | 35.4–36.9 GiB | **1.03–1.13×** | `0.999984` |
+| `opendde` | 14–15/48 Pairformer + 4/4 MSA | 36.0–37.7 GiB | **1.07–1.12×** *(1.20× at 221 res)* | `0.999952` |
+| `intellifold2` | 6–7/48 Pairformer + 4/4 MSA | 32.8–35.1 GiB | **1.08–1.10×** | `0.999873` |
+
+*(Earlier Boltz-2-only scaling check with a 60 GiB cache on A100 80 GB, BF16, zero design
+recycles, five warm CUDA-graph calls:)*
 
 | Total residues | Backward before (s) | Backward with reuse (s) | Backward ratio | Forward + backward before (s) | Forward + backward with reuse (s) | GPU memory before / with reuse (MiB) |
 |---|---:|---:|---:|---:|---:|---:|

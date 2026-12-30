@@ -191,7 +191,14 @@ native mixed folding / BF16 design; [full per-model timings](docs/performance.md
 |---|---|---:|---:|---|
 | Public Protein-Hunter | Boltz2 | 15.65 s | — | 1.0× |
 | Public BoltzDesign1 | Boltz1 | 11.72 s | 4.02 s | 1.0× |
-| **ProteinHunters-CUDA** | **Boltz2 (mixed / BF16)** | **1.22 s** | **0.90 s** *(FP32: 3.34 s)* | **12.8×** fold · **4.5×** step |
+| **ProteinHunters-CUDA** | **Boltz2 (mixed / BF16)** | **1.22 s** | **0.69 s** *(no-cache: 0.90 s · FP32: 3.34 s)* | **12.8×** fold · **5.8×** step |
+
+**Default compact activation reuse (`--hallucination-activation-cache-mb auto`):** Zero-recycle
+all-atom hallucination automatically reuses compact forward activations within
+`min(48 GiB, 60% free VRAM)` (always reserving ≥ 12 GiB free; pass `0` to disable). On an A100
+80 GB at 234 residues (BF16, exact `loss_diff = 0.0`), this speeds up 1-step backprop by
+**1.41–1.45×** on `boltz2`, `openbind0`/`openfold3`, `protenix1`, and `rosettafold3`, **1.27×**
+on `chai1`, and **1.07–1.20×** on wider-pair models (`mol1`, `opendde`, `intellifold2`).
 
 See [docs/performance.md](docs/performance.md) for per-model timings across all 11 open models,
 generated design galleries across all modalities, and hybrid hallucination + cycling benchmarks.
