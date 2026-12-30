@@ -72,13 +72,13 @@ Measured on A100 80 GB PCIe, BF16, zero design recycles, CUDA graphs, fixed 234-
 
 | Model | Blocks cached (`auto`) | Retained VRAM | Step speedup (`cache=0` → `auto`) | Grad cosine |
 |---|---|---:|---:|---:|
-| `boltz2` | 62/64 Pairformer + 4/4 MSA | 43.8 GiB | **1.41×** (`0.660 s → 0.469 s`) | `0.999979` |
+| `boltz2` | 64/64 Pairformer + 4/4 MSA | 39.8 GiB | **1.46×** (`0.658 s → 0.451 s`) | `0.999978` |
 | `openbind0` (`openfold3`) | 48/48 Pairformer + 4/4 MSA | 33.5 GiB | **1.45×** | `0.999965` |
 | `protenix1` | 48/48 Pairformer + 4/4 MSA | 33.5 GiB | **1.43×** (`0.368 s` vs `0.526 s` idle baseline) | `0.999976` |
 | `rosettafold3` | 48/48 Pairformer + 4/4 MSA | 35.5 GiB | **1.43×** (`0.400 s` vs `0.572 s` idle baseline) | `0.999933` |
 | `chai1` | 30/48 Pairformer + 4/4 MSA | 36.5 GiB | **1.27×** | `0.999995` |
+| `opendde` | 19/48 Pairformer + 4/4 MSA | 39.9 GiB | **1.19×** (`1.503 s → 1.267 s`) | `0.999867` |
 | `mol1` | 15–16/48 Pairformer + 4/4 MSA | 35.4–36.9 GiB | **1.03–1.13×** | `0.999984` |
-| `opendde` | 14–15/48 Pairformer + 4/4 MSA | 36.0–37.7 GiB | **1.07–1.12×** *(1.20× at 221 res)* | `0.999952` |
 | `intellifold2` | 6–7/48 Pairformer + 4/4 MSA | 32.8–35.1 GiB | **1.08–1.10×** | `0.999873` |
 
 *(Earlier Boltz-2-only scaling check with a 60 GiB cache on A100 80 GB, BF16, zero design

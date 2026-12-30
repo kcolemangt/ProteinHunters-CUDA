@@ -289,6 +289,11 @@ int main(int argc, char** argv) {
                          (int)(M.at(pre + ".pairTransition.transition1").length / (2 * (size_t)Cz * Cz)),
                          (int)(M.at(pre + ".singleTransition.transition1").length / (2 * (size_t)Cs * Cs)),
                          grid && M.has(pre + ".pairAttention1.gatingQueryBias"), true, load, grid, M.flag("trunk.dialect.parallelPairformer"));
+    if (bf16 && !weightGrads && !pf[k].parallel) {
+      pf[k].triIn.lnIn.saveBf = true;
+      if (grid) { pf[k].grid1.ln.saveBf = true; pf[k].grid2.ln.saveBf = true; }
+      pf[k].pairTrans.ln.saveBf = true;
+    }
   }
 
   g::Linear mixIn, mixOut;
@@ -573,22 +578,41 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
         GK(cudaMemsetAsync(dp,0,recyclePairBytes,STREAM));
         GK(cudaMemcpyAsync(dp,dn,nn*(size_t)Cn*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));
       }
+      bool dpbActive = false;
+      g::bf* dpb = nullptr;
       for(int k=nPf;k-->0;){
         if(nMix&&k+1==nMix){
+          if(dpbActive){g::bfToFK<<<g::blocks(nn*(size_t)pfC[k+1]),256,0,STREAM>>>(dpb,dp,nn*(size_t)pfC[k+1]);dpbActive=false;}
           g::Scratch sc;auto dw=g::ARENA.zeros(nn*te.C);
           mixIn.backward(mixOutBuf,dp,dw,nn);
           GK(cudaMemcpyAsync(dp,dw,nn*te.C*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));
         }
 
         const size_t Cz=(size_t)pfC[k];
+        const bool useBfChain = g::BF16 && !pf[k].parallel;
+        if(useBfChain && !dpbActive){
+          if(!dpb)dpb=g::bfGet(nn*te.C);
+          g::toBf(dp,dpb,nn*Cz);
+          dpbActive=true;
+        } else if(!useBfChain && dpbActive){
+          g::bfToFK<<<g::blocks(nn*Cz),256,0,STREAM>>>(dpb,dp,nn*Cz);
+          dpbActive=false;
+        }
         g::Scratch sc;
         g::af3::PairformerSave saved;
         if(pfCached[k])saved=pfSaved[k];
         else {StageTimer timer(profiler,"pairformer-recompute");auto op=g::ARENA.get(nn*Cz),os=g::ARENA.get(n*te.Cs);saved=g::af3::pairformerForward(pf[k],dl,pairs[nMsa+k],singles[k],pairMask,pairMask,seqMask,nullptr,op,os,n);}
-        GK(cudaMemsetAsync(dpNext,0,nn*Cz*sizeof(g::real),STREAM));
-        GK(cudaMemsetAsync(dsNext,0,recycleSingleBytes,STREAM));
-        {StageTimer timer(profiler,"pairformer-backward");g::af3::pairformerBackward(pf[k],dl,saved,pairMask,pairMask,seqMask,dp,ds,dpNext,dsNext,nullptr);}
-        std::swap(dp,dpNext);std::swap(ds,dsNext);}
+        if(useBfChain){
+          {StageTimer timer(profiler,"pairformer-backward");g::af3::pairformerBackwardBfInPlace(pf[k],dl,saved,pairMask,pairMask,seqMask,dpb,ds,dsNext,nullptr);}
+          if(pf[k].hasSingle)std::swap(ds,dsNext);
+        } else {
+          GK(cudaMemsetAsync(dpNext,0,nn*Cz*sizeof(g::real),STREAM));
+          GK(cudaMemsetAsync(dsNext,0,recycleSingleBytes,STREAM));
+          {StageTimer timer(profiler,"pairformer-backward");g::af3::pairformerBackward(pf[k],dl,saved,pairMask,pairMask,seqMask,dp,ds,dpNext,dsNext,nullptr);}
+          std::swap(dp,dpNext);std::swap(ds,dsNext);
+        }
+      }
+      if(dpbActive){g::bfToFK<<<g::blocks(nn*te.C),256,0,STREAM>>>(dpb,dp,nn*te.C);dpbActive=false;}
       auto dz=doubleAdd?g::cloneR(dp,nn*te.C):nullptr;
       GK(cudaMemsetAsync(dmsa,0,(size_t)t.S*n*te.Cm*sizeof(g::real),STREAM));
       for(int k=nMsa;k-->0;){

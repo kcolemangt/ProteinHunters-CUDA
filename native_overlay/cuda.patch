@@ -677,7 +677,7 @@ index beac1ee..be23857 100644
  recipe (OpenFold3, Boltz-2, Protenix, Mol-1, RoseTTAFold3), read from that project's own training code.
  
 diff --git a/grad/af3.cuh b/grad/af3.cuh
-index f344dec3..4831e280 100644
+index f344dec3..4877ac14 100644
 --- a/grad/af3.cuh
 +++ b/grad/af3.cuh
 @@ -15,6 +15,7 @@
@@ -688,7 +688,7 @@ index f344dec3..4831e280 100644
  
  struct Dialect {
    bool swapTransposedBias = false, divideByLength = false;
-@@ -99,19 +100,34 @@ inline void gtBackwardChunked(GatedTransition& t, const GtSave& s, const PD* dou
+@@ -99,19 +100,32 @@ inline void gtBackwardChunked(GatedTransition& t, const GtSave& s, const PD* dou
  // BF16: the normalised input and the hidden layer kept in bf16, every GEMM on bf16 operands
  #ifndef GRAD_F64
  inline GtSave gtForwardBf(const GatedTransition& t, const real* x, real* out, size_t rows, real beta) {
@@ -698,13 +698,11 @@ index f344dec3..4831e280 100644
 +    // Sequence design needs input derivatives only. The linear inputs xb/g
 +    // are used solely for weight derivatives, so keep them in scratch.
 +    bf* hb = bfGet(rows * 2 * t.F); s.hb = hb;
-+    s.ln.x = x; s.ln.mean = ARENA.get(rows); s.ln.rstd = ARENA.get(rows);
-+    if (t.ln.saveBf) { s.ln.xb = bfGet(rows * t.C); s.ln.x = nullptr; }
++    real* mean = ARENA.get(rows); real* rstd = ARENA.get(rows);
++    bf* xbSave = t.ln.saveBf ? bfGet(rows * t.C) : nullptr;
 +    Scratch scratch;
-+    bf* xb = bfGet(rows * t.C); auto ln = lnForward(t.ln, x, xb, rows);
-+    GK(cudaMemcpyAsync(s.ln.mean, ln.mean, rows*sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaMemcpyAsync(s.ln.rstd, ln.rstd, rows*sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.ln.xb), ln.xb, rows*t.C*sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    bf* xb = bfGet(rows * t.C);
++    s.ln = lnForwardInto(t.ln, x, xb, rows, mean, rstd, xbSave);
 +    linearFwdBf(t.t1, xb, hb, rows);
 +    bf* g = bfGet(rows * t.F); swigluBf(hb, g, rows, t.F);
 +    linearFwdBf(t.t2, g, out, rows, beta);
@@ -726,7 +724,7 @@ index f344dec3..4831e280 100644
  template <class PD>
  inline void gtBackwardBf(GatedTransition& t, const GtSave& s, const PD* dout, PD* dx) {
    Scratch scratch;
-@@ -152,7 +168,7 @@ inline void gtBackward(GatedTransition& t, const GtSave& s, const bf* dout, bf*
+@@ -152,7 +166,7 @@ inline void gtBackward(GatedTransition& t, const GtSave& s, const bf* dout, bf*
  inline void gtBackward(GatedTransition& t, const GtSave& s, const real* dout, real* dx) {
    if (s.x) { gtBackwardChunked(t, s, dout, dx); return; }
  #ifndef GRAD_F64
@@ -735,7 +733,7 @@ index f344dec3..4831e280 100644
  #endif
    Scratch scratch;
    size_t rows = s.rows;
-@@ -179,6 +195,7 @@ struct GridAttn {
+@@ -179,6 +193,7 @@ struct GridAttn {
    int C = 0, H = 0, D = 0;
    bool transpose = false;
    bool untransposedResidual = false;   // chai-1's parallel block: the column pass's update added as it comes out
@@ -743,7 +741,7 @@ index f344dec3..4831e280 100644
  };
  struct GridSave { LnSave ln; real *xn, *act, *nb, *qkvg, *o; int n; real* lse = nullptr; bool bf = false; real* W = nullptr; void* og = nullptr; };   // (bf: xn, act, qkvg [nn, 4 HD] and W [C, 4 HD] in bf16)
  // rawBias [nn, H] -> nb [H, nn], the column direction's source transposed when swap
-@@ -188,7 +205,7 @@ __global__ void gridBiasK(const real* raw, real* nb, int n, int H, bool swap, bo
+@@ -188,7 +203,7 @@ __global__ void gridBiasK(const real* raw, real* nb, int n, int H, bool swap, bo
    if (t >= nn * H) return;
    int h = t / nn; size_t ij = t % nn;
    size_t i = ij / n, j = ij % n, src = swap ? j * n + i : ij;
@@ -752,7 +750,7 @@ index f344dec3..4831e280 100644
    else nb[t] = raw[src * H + h];
  }
  inline Sdpa gridSdpa(const GridAttn& g, int n, const real* keyMask, const real* nb, real* dnb = nullptr) {
-@@ -225,45 +242,77 @@ inline GridSave gridForwardBf(const GridAttn& g, const Dialect& d, const real* p
+@@ -225,45 +240,73 @@ inline GridSave gridForwardBf(const GridAttn& g, const Dialect& d, const real* p
                                const real* maskT, real* out, int n, const Resid& rs = Resid{}) {
    const size_t nn = (size_t)n * n;
    const int HD = g.H * g.D;
@@ -791,16 +789,12 @@ index f344dec3..4831e280 100644
 +  bf* xn = nullptr;
 +  bf* act = nullptr;
 +  if (compact) {
-+    s.ln.x = pair;
-+    s.ln.mean = ARENA.get(nn);
-+    s.ln.rstd = ARENA.get(nn);
-+    if (g.ln.saveBf) { s.ln.xb = bfGet(nn * g.C); s.ln.x = nullptr; }
++    real* mean = ARENA.get(nn);
++    real* rstd = ARENA.get(nn);
++    bf* xbSave = g.ln.saveBf ? bfGet(nn * g.C) : nullptr;
 +    Scratch sc;
 +    bf* xtmp = bfGet(nn * g.C);
-+    auto ln = lnForward(g.ln, pair, xtmp, nn);
-+    GK(cudaMemcpyAsync(s.ln.mean, ln.mean, nn * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaMemcpyAsync(s.ln.rstd, ln.rstd, nn * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.ln.xb), ln.xb, nn * g.C * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    s.ln = lnForwardInto(g.ln, pair, xtmp, nn, mean, rstd, xbSave);
 +    {
 +      Scratch sc2;
 +      real* raw = ARENA.get(nn * g.H);
@@ -858,7 +852,7 @@ index f344dec3..4831e280 100644
    if (!g.transpose || g.untransposedResidual) {
      if (!rs.in) { linearFwdBf(g.out, og, out, nn, 1.f); return s; }
      linearFwdBf(g.out, og, out, nn);
-@@ -323,7 +372,7 @@ inline void gridBackwardBf(GridAttn& g, const Dialect& d, const GridSave& s, con
+@@ -323,7 +366,7 @@ inline void gridBackwardBf(GridAttn& g, const Dialect& d, const GridSave& s, con
    mmBTBf(dqkvg, W, dact, (int)nn, g.C, P);
    bf* dxn = dact;
    if (g.transpose) { dxn = bfGet(nn * g.C); swap01(dact, dxn, n, n, g.C); }
@@ -867,7 +861,7 @@ index f344dec3..4831e280 100644
    gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(draw, dnb, n, g.H, g.transpose && d.swapTransposedBias, true);
    linearBwdBf(g.bias, xn, toBf(draw, nn * g.H), dxn, nn, true);
    lnBackward(g.ln, s.ln, dxn, dpair, nn, true);
-@@ -404,7 +453,7 @@ inline void gridBackward(GridAttn& g, const Dialect& d, const GridSave& s, const
+@@ -404,7 +447,7 @@ inline void gridBackward(GridAttn& g, const Dialect& d, const GridSave& s, const
    g.gate.backward(s.act, dg, dact, nn, true);
    real* dxn = dact;
    if (g.transpose) { dxn = ARENA.get(nn * g.C); swap01(dact, dxn, n, n, g.C); }
@@ -876,7 +870,7 @@ index f344dec3..4831e280 100644
    gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(draw, dnb, n, g.H, g.transpose && d.swapTransposedBias, true);
    g.bias.backward(s.xn, draw, dxn, nn, true);
    lnBackward(g.ln, s.ln, dxn, dpair, nn, true);
-@@ -540,20 +589,21 @@ struct PairformerSave {
+@@ -540,20 +583,21 @@ struct PairformerSave {
  inline void forEachParam(Pairformer& b, const std::string& pre, int Cz, int Cs, int Hp, int Dp, int Hs, int Ds,
                           int pairFactor, int singleFactor, bool gridBiases, bool hasSingle,
                           const std::function<void(const std::string&, Param&, size_t)>& f, bool hasGrid = true,
@@ -904,7 +898,103 @@ index f344dec3..4831e280 100644
      lin(n + sep + "gatingLinear", t->gating, Cz, Cz);
    }
    for (auto* g : {&b.grid1, &b.grid2}) {
-@@ -662,8 +712,8 @@ inline void pairformerBackward(Pairformer& b, const Dialect& d, const Pairformer
+@@ -633,21 +677,50 @@ inline PairformerSave pairformerForward(Pairformer& b, const Dialect& d, const r
+       perRow = dropAxis(perRow, b.dropLines);
+       return Resid{in, rate > 0 ? dropTable(n, n, Cz, perRow, rate, dropMix(b.dropSeed * 8 + module), b.dropLines) : nullptr, perRow, rate};
+     };
+-    s.p1 = ARENA.get(nn * Cz);
+-    s.tOut = triMulForward(b.triOut, pair, pairMask, s.p1, n, link(pair, true, DROP3_TRI_OUT));
+-    s.p2 = ARENA.get(nn * Cz);
+-    s.tIn = triMulForward(b.triIn, s.p1, pairMask, s.p2, n, link(s.p1, true, DROP3_TRI_IN));
+-    s.p4 = s.p2;
+-    if (b.hasGrid) {
+-      s.p3 = ARENA.get(nn * Cz);
+-      s.g1 = gridForward(b.grid1, d, s.p2, pairMask, maskT, s.p3, n, link(s.p2, true, DROP3_START));
+-      s.p4 = ARENA.get(nn * Cz);
+-      s.g2 = gridForward(b.grid2, d, s.p3, pairMask, maskT, s.p4, n, link(s.p3, false, DROP3_END));
++    const bool compactChain =
++        BF16 && !WEIGHT_GRADS && COMPACT_DESIGN_ACTIVATIONS && b.triIn.lnIn.saveBf &&
++        (!b.hasGrid || (b.grid1.ln.saveBf && b.grid2.ln.saveBf)) && b.pairTrans.ln.saveBf;
++    if (compactChain) {
++      // Reusable ping-pong pair buffers: intermediate FP32 residual tensors are not needed after
++      // the block because each LayerNorm saved its centred BF16 input directly.
++      static real *pTmpA = nullptr, *pTmpB = nullptr;
++      static size_t pTmpCap = 0;
++      if (nn * Cz > pTmpCap) {
++        if (pTmpA) GK(cudaFree(pTmpA));
++        if (pTmpB) GK(cudaFree(pTmpB));
++        pTmpCap = nn * Cz;
++        GK(cudaMalloc(&pTmpA, pTmpCap * sizeof(real)));
++        GK(cudaMalloc(&pTmpB, pTmpCap * sizeof(real)));
++      }
++      s.tOut = triMulForward(b.triOut, pair, pairMask, pTmpA, n, link(pair, true, DROP3_TRI_OUT));
++      s.tIn = triMulForward(b.triIn, pTmpA, pairMask, pTmpB, n, link(pTmpA, true, DROP3_TRI_IN));
++      real* pLast = pTmpB;
++      if (b.hasGrid) {
++        s.g1 = gridForward(b.grid1, d, pTmpB, pairMask, maskT, pTmpA, n, link(pTmpB, true, DROP3_START));
++        s.g2 = gridForward(b.grid2, d, pTmpA, pairMask, maskT, pTmpB, n, link(pTmpA, false, DROP3_END));
++        pLast = pTmpB;
++      }
++      GK(cudaMemcpyAsync(pairOut, pLast, nn * Cz * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++      s.pt = gtForward(b.pairTrans, pLast, pairOut, nn, 1);
++      s.pair5 = pairOut;
++    } else {
++      s.p1 = ARENA.get(nn * Cz);
++      s.tOut = triMulForward(b.triOut, pair, pairMask, s.p1, n, link(pair, true, DROP3_TRI_OUT));
++      s.p2 = ARENA.get(nn * Cz);
++      s.tIn = triMulForward(b.triIn, s.p1, pairMask, s.p2, n, link(s.p1, true, DROP3_TRI_IN));
++      s.p4 = s.p2;
++      if (b.hasGrid) {
++        s.p3 = ARENA.get(nn * Cz);
++        s.g1 = gridForward(b.grid1, d, s.p2, pairMask, maskT, s.p3, n, link(s.p2, true, DROP3_START));
++        s.p4 = ARENA.get(nn * Cz);
++        s.g2 = gridForward(b.grid2, d, s.p3, pairMask, maskT, s.p4, n, link(s.p3, false, DROP3_END));
++      }
++      GK(cudaMemcpyAsync(pairOut, s.p4, nn * Cz * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++      s.pt = gtForward(b.pairTrans, s.p4, pairOut, nn, 1);
++      s.pair5 = pairOut;
+     }
+-    s.pair5 = cloneR(s.p4, nn * Cz);
+-    s.pt = gtForward(b.pairTrans, s.p4, s.pair5, nn, 1);
+   }
+-  GK(cudaMemcpyAsync(pairOut, s.pair5, nn * Cz * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++  if (b.parallel) GK(cudaMemcpyAsync(pairOut, s.pair5, nn * Cz * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
+   if (!b.hasSingle) return s;
+   const int Cs = b.single.C;
+   s.s1 = cloneR(single, (size_t)n * Cs);
+@@ -656,14 +729,40 @@ inline PairformerSave pairformerForward(Pairformer& b, const Dialect& d, const r
+   s.st = gtForward(b.singleTrans, b.parallel ? single : s.s1, singleOut, n, 1);
+   return s;
+ }
++#ifndef GRAD_F64
++// BF16 in-place pair-gradient backward: keeps dpb in bf16 across consecutive blocks without
++// per-block fp32<->bf16 roundtrips.
++inline void pairformerBackwardBfInPlace(Pairformer& b, const Dialect& d, const PairformerSave& s,
++                                        const real* pairMask, const real* maskT, const real* seqMask,
++                                        bf* dpb, const real* dsingleOut, real* dsingle, real* dextra) {
++  const int n = s.n, Cz = b.triOut.C;
++  if (b.hasSingle) {
++    Range r_("bw.single");
++    const int Cs = b.single.C;
++    real* ds = cloneR(dsingleOut, (size_t)n * Cs);
++    gtBackward(b.singleTrans, s.st, dsingleOut, ds);
++    { Scratch sc; real* dsa = cloneR(ds, (size_t)n * Cs); singleBackward(b.single, s.sa, seqMask, dsa, ds, dpb, dextra); }
++    GK(cudaMemcpyAsync(dsingle, ds, (size_t)n * Cs * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++  }
++  { Range r_("bw.pairTrans"); gtBackward(b.pairTrans, s.pt, dpb, dpb); }
++  const float rate = b.dropRate;
++  auto du = [&](bool perRow, int module) -> const bf* { return rate > 0 ? drop3Bf(dpb, n, n, Cz, perRow, rate, b.dropSeed, module, b.dropLines) : dpb; };
++  if (b.hasGrid) {
++    { Range r_("bw.grid2"); Scratch sc; gridBackward(b.grid2, d, s.g2, pairMask, maskT, du(false, DROP3_END), dpb); }
++    { Range r_("bw.grid1"); Scratch sc; gridBackward(b.grid1, d, s.g1, pairMask, maskT, du(true, DROP3_START), dpb); }
++  }
++  { Range r_("bw.triIn"); Scratch sc; triMulBackward(b.triIn, s.tIn, pairMask, du(true, DROP3_TRI_IN), dpb); }
++  { Range r_("bw.triOut"); Scratch sc; triMulBackward(b.triOut, s.tOut, pairMask, du(true, DROP3_TRI_OUT), dpb); }
++}
++#endif
+ // dpairOut, dsingleOut -> dpair, dsingle (written; may alias the outputs' gradients); dextra added when not null
+ inline void pairformerBackward(Pairformer& b, const Dialect& d, const PairformerSave& s, const real* pairMask,
+                                const real* maskT, const real* seqMask, const real* dpairOut, const real* dsingleOut,
                                 real* dpair, real* dsingle, real* dextra) {
    const int n = s.n, Cz = b.triOut.C;
    size_t nn = (size_t)n * n;
@@ -914,7 +1004,7 @@ index f344dec3..4831e280 100644
      real* dIn = cloneR(dpairOut, nn * Cz);       // the input's gradient: the residual, and every update's
      if (b.hasSingle) {
        const int Cs = b.single.C;
-@@ -707,6 +757,7 @@ inline void pairformerBackward(Pairformer& b, const Dialect& d, const Pairformer
+@@ -707,6 +806,7 @@ inline void pairformerBackward(Pairformer& b, const Dialect& d, const Pairformer
      return;
    }
  #endif
@@ -1274,10 +1364,33 @@ index e819068..dd28d16 100644
    real* dfi = ARENA.get((size_t)b.T * Cm);
    sumRowsOverSK<<<blocks((size_t)b.T * Cm), 256, 0, STREAM>>>(dm, dfi, b.S, b.T, Cm);
 diff --git a/grad/ops.cuh b/grad/ops.cuh
-index 088b72b..b57f044 100644
+index 088b72ba..acac8f8f 100644
 --- a/grad/ops.cuh
 +++ b/grad/ops.cuh
-@@ -263,6 +263,7 @@ __global__ void lnBwdRegK(const X* __restrict__ x, const DY* __restrict__ dy, co
+@@ -127,6 +127,22 @@ inline LnSave lnForward(const LayerNorm& ln, const real* x, real* y, size_t rows
+   return s;
+ }
+ #ifndef GRAD_F64
++inline LnSave lnForwardInto(const LayerNorm& ln, const real* x, bf* y, size_t rows, real* mean, real* rstd, bf* xb = nullptr) {
++  LnSave s{xb ? nullptr : x, mean, rstd};
++  if (xb) {
++    lnFwdK<bf, bf><<<blocks(rows, 8), 256, 0, STREAM>>>(x, ln.g.w, ln.b.w, y, mean, rstd, rows, ln.C, ln.eps, xb);
++    s.xb = xb;
++  } else {
++    lnFwdK<<<blocks(rows, 8), 256, 0, STREAM>>>(x, ln.g.w, ln.b.w, y, mean, rstd, rows, ln.C, ln.eps);
++  }
++  return s;
++}
++inline LnSave lnForwardInto(const LayerNorm& ln, const bf* x, bf* y, size_t rows, real* mean, real* rstd, bf* xb) {
++  LnSave s{nullptr, mean, rstd};
++  lnFwdK<bf, bf, bf><<<blocks(rows, 8), 256, 0, STREAM>>>(x, ln.g.w, ln.b.w, y, mean, rstd, rows, ln.C, ln.eps, xb);
++  s.xb = xb;
++  return s;
++}
+ // BF16: the normalised output in bf16; with ln.saveBf x - mean in bf16 as well, in the same pass, and no pointer to x.
+ // (Kept IN ADDITION to the float x it was 0.1-0.7 ms off a block's backward and as much onto its forward; replacing it,
+ // written by the kernel that reads x anyway, it is the float x's memory that goes.)
+@@ -263,6 +279,7 @@ __global__ void lnBwdRegK(const X* __restrict__ x, const DY* __restrict__ dy, co
  #ifndef GRAD_F64
  __global__ void bfToFK(const bf* x, float* y, size_t n);
  inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate);
@@ -1285,7 +1398,7 @@ index 088b72b..b57f044 100644
  // x from its bf16 copy (s.xb) and/or dy in bf16, where C is a multiple of 32 the register kernel covers
  template <class DY, class DX = real>
  inline bool lnBackwardBf(LayerNorm& ln, const LnSave& s, const DY* dy, DX* dx, size_t rows, bool accumulate) {
-@@ -274,7 +275,7 @@ inline bool lnBackwardBf(LayerNorm& ln, const LnSave& s, const DY* dy, DX* dx, s
+@@ -274,7 +291,7 @@ inline bool lnBackwardBf(LayerNorm& ln, const LnSave& s, const DY* dy, DX* dx, s
  #define LNREGB(N) case N: if (xb) lnBwdRegK<N, bf, DY, DX><<<gr, 256, sh, STREAM>>>(xb, dy, ln.g.w, nullptr, s.rstd, dx, ln.g.g, ln.b.g, rows, accumulate, LnPairBias{}, fg.fx(), fb.fx()); \
                            else lnBwdRegK<N, real, DY, DX><<<gr, 256, sh, STREAM>>>(s.x, dy, ln.g.w, s.mean, s.rstd, dx, ln.g.g, ln.b.g, rows, accumulate, LnPairBias{}, fg.fx(), fb.fx()); \
                            fg.finish(); fb.finish(); return true;
@@ -1294,7 +1407,7 @@ index 088b72b..b57f044 100644
  #undef LNREGB
    return false;
  }
-@@ -291,11 +292,17 @@ inline void lnBackward(LayerNorm& ln, const LnSave& s, const bf* dy, real* dx, s
+@@ -291,11 +308,17 @@ inline void lnBackward(LayerNorm& ln, const LnSave& s, const bf* dy, real* dx, s
    lnBackward(ln, f, t, dx, rows, accumulate);
  }
  // into a bf16 running gradient (BF16 mode's pair track)
@@ -1315,7 +1428,7 @@ index 088b72b..b57f044 100644
  #endif
  inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate) {
 diff --git a/grad/pair.cuh b/grad/pair.cuh
-index 82f0bffe..ef6b0e8e 100644
+index 82f0bffe..4057f29c 100644
 --- a/grad/pair.cuh
 +++ b/grad/pair.cuh
 @@ -17,6 +17,8 @@ struct TriMul {
@@ -1327,7 +1440,7 @@ index 82f0bffe..ef6b0e8e 100644
  };
  struct TriMulSave {
    LnSave lnIn, lnC;
-@@ -430,35 +432,83 @@ inline TriMulSave triMulForwardBf(const TriMul& m, const X* pair, const real* ma
+@@ -430,52 +432,121 @@ inline TriMulSave triMulForwardBf(const TriMul& m, const X* pair, const real* ma
    const int I2 = 2 * m.I, P = 2 * I2 + m.C;
    TriMulSave s;
    s.L = L; s.bf = true;
@@ -1367,16 +1480,12 @@ index 82f0bffe..ef6b0e8e 100644
 -        m.masked ? mask : nullptr, ab, gs, rows, I2, m.C, m.interleaved);
 +  bf* xn = nullptr;
 +  if (compact) {
-+    s.lnIn.x = sizeof(X) == 2 ? nullptr : reinterpret_cast<const real*>(pair);
-+    s.lnIn.mean = ARENA.get(rows);
-+    s.lnIn.rstd = ARENA.get(rows);
-+    if (sizeof(X) == 2 || m.lnIn.saveBf) { s.lnIn.xb = bfGet(rows * m.C); s.lnIn.x = nullptr; }
++    real* mean = ARENA.get(rows);
++    real* rstd = ARENA.get(rows);
++    bf* xb = (sizeof(X) == 2 || m.lnIn.saveBf) ? bfGet(rows * m.C) : nullptr;
 +    Scratch sc;
 +    bf* xtmp = bfGet(rows * m.C);
-+    auto ln = lnForward(m.lnIn, pair, xtmp, rows);
-+    GK(cudaMemcpyAsync(s.lnIn.mean, ln.mean, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaMemcpyAsync(s.lnIn.rstd, ln.rstd, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.lnIn.xb), ln.xb, rows * m.C * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    s.lnIn = lnForwardInto(m.lnIn, pair, xtmp, rows, mean, rstd, xb);
 +    dim3 b(32, 8);
 +    if (m.C == 128 && I2 % 32 == 0) {
 +      static bool attr = false;
@@ -1421,47 +1530,74 @@ index 82f0bffe..ef6b0e8e 100644
 +      GK(cudaFreeAsync(pre, STREAM));
 +    }
    }
-   // (the centre is a temporary: its LayerNorm saves it centred in bf16 - nothing else in the backward reads it)
-   real* center;
-   GK(cudaMallocAsync(&center, rows * m.I * sizeof(real), STREAM));
-   s.center = center;
+-  // (the centre is a temporary: its LayerNorm saves it centred in bf16 - nothing else in the backward reads it)
+-  real* center;
+-  GK(cudaMallocAsync(&center, rows * m.I * sizeof(real), STREAM));
+-  s.center = center;
 -  bf* cn = bfGet(rows * m.I);
+-  {
+-    Scratch scratch;
+-    const bf *A = ab, *B = ab + (size_t)m.I * rows;
+-    if (m.swapAB) std::swap(A, B);
+-    bf* ccm = bfGet(rows * m.I);
+-    const long long st = (long long)L * L;
+-    const float alpha = m.divideByLength ? 1.f / L : 1.f;
+-    if (m.outgoing) bmmBf(false, true, L, L, L, A, st, B, st, ccm, st, m.I, alpha);
+-    else bmmBf(true, false, L, L, L, B, st, A, st, ccm, st, m.I, alpha);
+-    dim3 g2((unsigned)((rows + 31) / 32), (m.I + 31) / 32);
+-    channelsTBf<<<g2, b, 0, STREAM>>>(ccm, nullptr, s.center, rows, m.I, false, 1);
++  bf* po = bfGet(rows * m.C);   // the output projection before its gate, kept (the backward reads it)
++  bf* cn = nullptr;
 +  dim3 b(32, 8);
-   {
-     Scratch scratch;
-     const bf *A = ab, *B = ab + (size_t)m.I * rows;
-@@ -471,11 +521,29 @@ inline TriMulSave triMulForwardBf(const TriMul& m, const X* pair, const real* ma
-     dim3 g2((unsigned)((rows + 31) / 32), (m.I + 31) / 32);
-     channelsTBf<<<g2, b, 0, STREAM>>>(ccm, nullptr, s.center, rows, m.I, false, 1);
++  if (compact) {
++    real* cmean = ARENA.get(rows);
++    real* crstd = ARENA.get(rows);
++    bf* cxb = bfGet(rows * m.I);
++    Scratch sc;
++    real* center = ARENA.get(rows * m.I);
++    {
++      Scratch scratch;
++      const bf *A = ab, *B = ab + (size_t)m.I * rows;
++      if (m.swapAB) std::swap(A, B);
++      bf* ccm = bfGet(rows * m.I);
++      const long long st = (long long)L * L;
++      const float alpha = m.divideByLength ? 1.f / L : 1.f;
++      if (m.outgoing) bmmBf(false, true, L, L, L, A, st, B, st, ccm, st, m.I, alpha);
++      else bmmBf(true, false, L, L, L, B, st, A, st, ccm, st, m.I, alpha);
++      dim3 g2((unsigned)((rows + 31) / 32), (m.I + 31) / 32);
++      channelsTBf<<<g2, b, 0, STREAM>>>(ccm, nullptr, center, rows, m.I, false, 1);
++    }
++    bf* cntmp = bfGet(rows * m.I);
++    s.lnC = lnForwardInto(m.lnCenter, center, cntmp, rows, cmean, crstd, cxb);
++    s.center = nullptr;
++    linearFwdBf(m.out, cntmp, po, rows);
++  } else {
++    real* center;
++    GK(cudaMallocAsync(&center, rows * m.I * sizeof(real), STREAM));
++    s.center = center;
++    {
++      Scratch scratch;
++      const bf *A = ab, *B = ab + (size_t)m.I * rows;
++      if (m.swapAB) std::swap(A, B);
++      bf* ccm = bfGet(rows * m.I);
++      const long long st = (long long)L * L;
++      const float alpha = m.divideByLength ? 1.f / L : 1.f;
++      if (m.outgoing) bmmBf(false, true, L, L, L, A, st, B, st, ccm, st, m.I, alpha);
++      else bmmBf(true, false, L, L, L, B, st, A, st, ccm, st, m.I, alpha);
++      dim3 g2((unsigned)((rows + 31) / 32), (m.I + 31) / 32);
++      channelsTBf<<<g2, b, 0, STREAM>>>(ccm, nullptr, s.center, rows, m.I, false, 1);
++    }
++    cn = bfGet(rows * m.I);
++    s.lnC = lnForward(m.lnCenter, s.center, cn, rows, true);
++    GK(cudaFreeAsync(center, STREAM));
++    s.center = nullptr;
++    linearFwdBf(m.out, cn, po, rows);
    }
 -  s.lnC = lnForward(m.lnCenter, s.center, cn, rows, true);
 -  GK(cudaFreeAsync(center, STREAM));
 -  s.center = nullptr;
 -  bf* po = bfGet(rows * m.C);   // the output projection before its gate, kept (the backward recomputed it)
 -  linearFwdBf(m.out, cn, po, rows);
-+  bf* po = bfGet(rows * m.C);   // the output projection before its gate, kept (the backward reads it)
-+  bf* cn = nullptr;
-+  if (compact) {
-+    s.lnC.x = nullptr;
-+    s.lnC.mean = ARENA.get(rows);
-+    s.lnC.rstd = ARENA.get(rows);
-+    s.lnC.xb = bfGet(rows * m.I);
-+    Scratch sc;
-+    bf* cntmp = bfGet(rows * m.I);
-+    auto ln = lnForward(m.lnCenter, s.center, cntmp, rows, true);
-+    GK(cudaMemcpyAsync(s.lnC.mean, ln.mean, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaMemcpyAsync(s.lnC.rstd, ln.rstd, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaMemcpyAsync(const_cast<void*>(s.lnC.xb), ln.xb, rows * m.I * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
-+    GK(cudaFreeAsync(center, STREAM));
-+    s.center = nullptr;
-+    linearFwdBf(m.out, cntmp, po, rows);
-+  } else {
-+    cn = bfGet(rows * m.I);
-+    s.lnC = lnForward(m.lnCenter, s.center, cn, rows, true);
-+    GK(cudaFreeAsync(center, STREAM));
-+    s.center = nullptr;
-+    linearFwdBf(m.out, cn, po, rows);
-+  }
    if (rs.in && m.C % 4 == 0 && GS % 4 == 0 && ((uintptr_t)out | (uintptr_t)rs.in) % 16 == 0 && (uintptr_t)po % 8 == 0 &&
        (uintptr_t)(gs + I2) % 8 == 0)
      gateResid4K<<<blocks(rows * m.C / 4), 256, 0, STREAM>>>(reinterpret_cast<float4*>(out), reinterpret_cast<const float4*>(rs.in),
