@@ -81,6 +81,19 @@ Measured on A100 80 GB PCIe, BF16, zero design recycles, CUDA graphs, fixed 234-
 | `mol1` | 15–16/48 Pairformer + 4/4 MSA | 35.4–36.9 GiB | **1.03–1.13×** | `0.999984` |
 | `intellifold2` | 6–7/48 Pairformer + 4/4 MSA | 32.8–35.1 GiB | **1.08–1.10×** | `0.999873` |
 
+### Multi-design resident hallucination worker (`ResidentHallucinationPool`)
+
+For multi-design hallucination campaigns (`--designs N`) sharing identical prepared features,
+`proteinhunters-generate` keeps the prepared feature batch and warm `design_server` process
+resident across designs (avoiding repeated `af3-featurise`, weight loading, cuBLASLt
+autotuning, arena mapping, and CUDA Graph capture). Measured on A100 80 GB (Boltz-2, 234
+residues, 20 steps, 3 designs, `--activation-cache-mb=auto`):
+
+| Mode | Design 0 (s) | Design 1 (s) | Design 2 (s) | Total (s) | Designs 1–2 speedup | Total speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh worker per design | 43.88 | 44.53 | 45.56 | 133.97 | 1.00× | 1.00× |
+| **Resident worker pool** | 44.13 | **29.72** | **30.40** | **104.47** | **1.50×** | **1.28×** *(scales toward ~1.43× at 10 designs)* |
+
 *(Earlier Boltz-2-only scaling check with a 60 GiB cache on A100 80 GB, BF16, zero design
 recycles, five warm CUDA-graph calls:)*
 

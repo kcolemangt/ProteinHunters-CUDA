@@ -868,3 +868,54 @@ def test_gradient_session_detach_recycle_state_flag_and_provenance(
     assert "--detach-recycle-state" not in launched[0]
     assert "--recycles=1" in launched[1]
     assert "--detach-recycle-state" in launched[1]
+
+
+def test_resident_hallucination_pool_reuses_features_and_worker(tmp_path):
+    from proteinhunters.hallucination import ResidentHallucinationPool
+
+    prep_calls = []
+    worker_starts = []
+    worker_closes = []
+
+    class FakeWorker:
+        def __init__(self, label):
+            self.label = label
+            self.entered = False
+            self.closed = False
+
+        def __enter__(self):
+            self.entered = True
+            worker_starts.append(self.label)
+            return self
+
+        def close(self):
+            self.closed = True
+            worker_closes.append(self.label)
+
+    with ResidentHallucinationPool(tmp_path / "pool") as pool:
+        k1 = ("job1", 7)
+        f1, p1, r1 = pool.get_or_prepare(
+            k1, lambda d: (prep_calls.append(d) or d / "f", {"ok": 1})
+        )
+        w1, wr1 = pool.get_or_start_worker(k1, lambda d: FakeWorker(d.name))
+        assert not r1 and not wr1
+
+        # Second design with same key reuses features and worker
+        f2, p2, r2 = pool.get_or_prepare(
+            k1, lambda d: (prep_calls.append(d) or d / "f", {"ok": 1})
+        )
+        w2, wr2 = pool.get_or_start_worker(k1, lambda d: FakeWorker(d.name))
+        assert r2 and wr2
+        assert f2 == f1 and p2 == p1 and w2 is w1
+        assert len(prep_calls) == 1 and len(worker_starts) == 1
+
+        # Different key closes previous worker and starts fresh
+        k2 = ("job2", 7)
+        f3, _, r3 = pool.get_or_prepare(
+            k2, lambda d: (prep_calls.append(d) or d / "f", {"ok": 2})
+        )
+        w3, wr3 = pool.get_or_start_worker(k2, lambda d: FakeWorker(d.name))
+        assert not r3 and not wr3 and w3 is not w1
+        assert w1.closed and len(worker_closes) == 1
+
+    assert w3.closed and len(worker_closes) == 2

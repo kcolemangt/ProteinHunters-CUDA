@@ -28,6 +28,7 @@ from proteinhunters.framework_template import (
 )
 from proteinhunters.gradients import GRADIENT_MODELS
 from proteinhunters.hallucination import (
+    ResidentHallucinationPool,
     default_recipe,
     hallucinate,
     validate_ligand_masking,
@@ -736,6 +737,11 @@ def one_design(args, template, index, folders, mpnn, native_mpnn=None):
             ligand_masked_steps=getattr(args, "hallucination_ligand_masked_steps", 0),
             activation_cache_mb=getattr(
                 args, "hallucination_activation_cache_mb", "auto"
+            ),
+            **(
+                {"resident_pool": args._resident_hallucination_pool}
+                if getattr(args, "_resident_hallucination_pool", None) is not None
+                else {}
             ),
             recipe={
                 **default_recipe(
@@ -2807,6 +2813,7 @@ def main(argv=None):
     started = time.perf_counter()
     timing = {"startup_policy": args.worker_startup, "design_seconds": []}
     folders, folder = {}, None
+    resident_pool = None
     export_error = None
     try:
         setup_started = time.perf_counter()
@@ -2917,6 +2924,13 @@ def main(argv=None):
             start_mpnn=native_mpnn is None and args.cycles > 0,
             native_mpnn=native_mpnn,
         ):
+            resident_pool = (
+                ResidentHallucinationPool(args.output / ".resident-hallucination")
+                if getattr(args, "workflow", None) == "hallucination"
+                and args.designs > 1
+                else None
+            )
+            args._resident_hallucination_pool = resident_pool
             for index in range(args.designs):
                 attempted += 1
                 design_started = time.perf_counter()
@@ -2932,7 +2946,12 @@ def main(argv=None):
                     design_template = copy.deepcopy(template)
                     resize_binder(design_template, length=sampled_length)
                 record, detail, archive = one_design(
-                    args, design_template, index, folders, mpnn, native_mpnn=native_mpnn
+                    args,
+                    design_template,
+                    index,
+                    folders,
+                    mpnn,
+                    native_mpnn=native_mpnn,
                 )
                 timing["design_seconds"].append(time.perf_counter() - design_started)
                 rows.append(record)
@@ -2943,6 +2962,9 @@ def main(argv=None):
         write(args.output / "failure.json", {"error": traceback.format_exc()})
         raise
     finally:
+        if resident_pool is not None:
+            with contextlib.suppress(Exception):
+                resident_pool.close()
         for session in folders.values():
             if session is not folder:
                 # One worker refusing to shut down must not strand the others,

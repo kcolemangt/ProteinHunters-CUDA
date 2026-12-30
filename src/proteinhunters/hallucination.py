@@ -1,6 +1,7 @@
 """Native protein-target hallucination orchestration (unqualified release)."""
 
 import copy
+import hashlib
 import json
 import shutil
 import time
@@ -156,6 +157,138 @@ def validate_ligand_masking(
         )
 
 
+def _build_pooled_worker(
+    current_features,
+    worker_directory,
+    context_job,
+    *,
+    output,
+    token_key,
+    model,
+    requirements,
+    target_plan,
+    record,
+    gradient_binary,
+    bundle,
+    environment,
+    recipe,
+    activation_cache_mb,
+    esm_bundle,
+    esmc_refresh,
+    vocab_offset,
+    vocab_size,
+):
+    current_archive = FeatureArchive(current_features)
+    current_tokens = current_archive.metadata(token_key)
+    groups = (
+        requirements.distance_groups(
+            context_job,
+            current_archive,
+            ef2=model in EF2_FEATURE,
+            bin_centers=restraint_bin_centers(model),
+        )
+        if requirements.active
+        else []
+    )
+    groups.extend(
+        target_plan.distance_groups(
+            context_job, current_archive, ef2=model in EF2_FEATURE
+        )
+    )
+    restraint_path = (
+        write_distance_groups(
+            Path(current_features).parent / "distance-restraints.txt",
+            groups,
+        )
+        if groups
+        else None
+    )
+    record["distance_restraints"]["gradient"] = len(groups)
+    return GradientSession(
+        gradient_binary,
+        bundle,
+        current_features,
+        worker_directory,
+        tokens=current_tokens,
+        environment=environment,
+        model=model,
+        bin_centers=design_bin_centers(model),
+        tf32=recipe["tf32"],
+        bf16=recipe["bf16"],
+        activation_cache_mb=activation_cache_mb,
+        recycles=recipe["recycles"],
+        detach_recycle_state=bool(recipe.get("detach_recycle_state", False)),
+        msa_mode=recipe["msa_mode"],
+        profile_mode=recipe["profile_mode"],
+        esm_bundle=esm_bundle,
+        cuda_graph=not esmc_refresh,
+        vocab_offset=vocab_offset,
+        vocab_size=vocab_size,
+        **({"distance_restraints": restraint_path} if restraint_path else {}),
+    )
+
+
+class ResidentHallucinationPool:
+    """Keep one prepared feature batch and warm GradientSession resident across designs.
+
+    Avoids repeating af3-featurise, weight loading, cuBLASLt autotuning, arena
+    mapping, and CUDA graph capture when consecutive designs share identical
+    prepared features and worker settings. Bit-identical to fresh per-design
+    workers; closes cleanly on key change or pool exit.
+    """
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self._key = None
+        self._features = None
+        self._preparation = None
+        self._worker = None
+        self._counter = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def close(self):
+        if self._worker is not None:
+            try:
+                self._worker.close()
+            finally:
+                self._worker = None
+        self._key = None
+        self._features = None
+        self._preparation = None
+
+    def get_or_prepare(self, key, prepare_fn):
+        if self._key == key and self._features is not None:
+            return self._features, copy.deepcopy(self._preparation), True
+        self.close()
+        self._counter += 1
+        prep_dir = self.root / f"prep-{self._counter:03d}"
+        prep_dir.parent.mkdir(parents=True, exist_ok=True)
+        features, preparation = prepare_fn(prep_dir)
+        self._key = key
+        self._features = features
+        self._preparation = copy.deepcopy(preparation)
+        return features, preparation, False
+
+    def get_or_start_worker(self, key, start_fn):
+        if self._key == key and self._worker is not None:
+            return self._worker, True
+        if self._worker is not None:
+            self._worker.close()
+            self._worker = None
+        worker_dir = self.root / f"worker-{self._counter:03d}"
+        worker_dir.parent.mkdir(parents=True, exist_ok=True)
+        worker = start_fn(worker_dir)
+        worker.__enter__()
+        self._key = key
+        self._worker = worker
+        return worker, False
+
+
 def hallucinate(
     job,
     output,
@@ -184,6 +317,7 @@ def hallucinate(
     target_plan=None,
     activation_cache_mb=0,
     design_positions=None,
+    resident_pool=None,
 ):
     "Return a sequence for the common fold→MPNN→refold workflow."
     if type(ligand_masked_steps) is not int or ligand_masked_steps < 0:
@@ -336,6 +470,8 @@ def hallucinate(
         "context_worker_policy": "serial" if len(contexts) > 1 else "resident",
         "distance_restraints": {},
         "context_evaluations": [],
+        "feature_preparation_reused": False,
+        "worker_reused": False,
     }
     started = time.perf_counter()
     try:
@@ -343,18 +479,64 @@ def hallucinate(
         if design_positions is not None:
             design_positions = sorted({int(p) for p in design_positions})
             preparation_options["design_positions"] = design_positions
-        features, preparation = prepare_protein_design(
-            job,
-            output / "preparation",
-            binary=featurizer,
-            seed=preparation_seed,
-            msa_rows=recipe["msa_rows"],
-            zero_deletions=True,
-            retention=retention,
-            environment=environment,
-            model=model,
-            **preparation_options,
+        can_pool = (
+            resident_pool is not None
+            and len(contexts) == 1
+            and not refresh_features_every
+            and not ligand_masked_steps
+            and not w_apo
+            and not esmc_refresh
+            and steps > 0
         )
+        pool_key = None
+        if can_pool:
+            raw_job = (
+                Path(job).read_bytes() if isinstance(job, (str, Path)) else bytes(job)
+            )
+            pool_key = (
+                hashlib.sha256(raw_job).hexdigest(),
+                int(preparation_seed),
+                str(model),
+                str(Path(featurizer).resolve()),
+                str(Path(gradient_binary).resolve()),
+                str(Path(weights_root).resolve()),
+                tuple(sorted(recipe.items())),
+                activation_cache_mb,
+                tuple(design_positions) if design_positions is not None else None,
+                json.dumps(requirements.snapshot(), sort_keys=True)
+                if requirements.active
+                else "",
+                json.dumps(target_plan.snapshot(), sort_keys=True),
+            )
+            features, preparation, prep_reused = resident_pool.get_or_prepare(
+                pool_key,
+                lambda prep_dir: prepare_protein_design(
+                    job,
+                    prep_dir,
+                    binary=featurizer,
+                    seed=preparation_seed,
+                    msa_rows=recipe["msa_rows"],
+                    zero_deletions=True,
+                    retention=retention,
+                    environment=environment,
+                    model=model,
+                    **preparation_options,
+                ),
+            )
+            record["feature_preparation_reused"] = prep_reused
+        else:
+            features, preparation = prepare_protein_design(
+                job,
+                output / "preparation",
+                binary=featurizer,
+                seed=preparation_seed,
+                msa_rows=recipe["msa_rows"],
+                zero_deletions=True,
+                retention=retention,
+                environment=environment,
+                model=model,
+                **preparation_options,
+            )
         archive = FeatureArchive(features)
         token_key = "meta/tokens" if model in EF2_FEATURE else "batch.tokens"
         mask_key = "design_mask" if model in EF2_FEATURE else "batch.designMask"
@@ -484,9 +666,35 @@ def hallucinate(
                     sessions.enter_context(ExitStack()) if ligand_masked_steps else None
                 )
                 active_mask = bool(ligand_masked_steps)
-                worker = (
-                    None if active_mask else start_worker(features, output / "gradient")
-                )
+                if active_mask:
+                    worker = None
+                elif can_pool:
+                    worker, worker_reused = resident_pool.get_or_start_worker(
+                        pool_key,
+                        lambda worker_dir: _build_pooled_worker(
+                            features,
+                            worker_dir,
+                            primary_job,
+                            output=output,
+                            token_key=token_key,
+                            model=model,
+                            requirements=requirements,
+                            target_plan=target_plan,
+                            record=record,
+                            gradient_binary=gradient_binary,
+                            bundle=bundle,
+                            environment=environment,
+                            recipe=recipe,
+                            activation_cache_mb=activation_cache_mb,
+                            esm_bundle=esm_bundle,
+                            esmc_refresh=esmc_refresh,
+                            vocab_offset=vocab_offset,
+                            vocab_size=vocab_size,
+                        ),
+                    )
+                    record["worker_reused"] = worker_reused
+                else:
+                    worker = start_worker(features, output / "gradient")
                 primary_esmc = (
                     EsmcSequenceFeatures(features, esmc_directory / "complex")
                     if esmc_refresh and not active_mask
