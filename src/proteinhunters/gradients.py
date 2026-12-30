@@ -287,8 +287,8 @@ class GradientSession:
         self.detach_recycle_state = bool(detach_recycle_state)
         if type(activation_cache_mb) is not int or activation_cache_mb < 0:
             raise ValueError("activation_cache_mb must be a nonnegative integer")
-        if activation_cache_mb and (model != "boltz2" or self.recycles):
-            raise ValueError("Activation reuse is qualified for zero-recycle Boltz-2")
+        if activation_cache_mb and (ef2 or self.recycles):
+            raise ValueError("Activation reuse requires a zero-recycle all-atom model")
         self.activation_cache_mb = activation_cache_mb
         self.vocab_offset = int(vocab_offset)
         self.vocab_size = int(vocab_size)

@@ -26,7 +26,7 @@ done
 for PROGRAM in test_sequence_design test_af3_sequence test_design_loss test_distance_restraints design_server ef2_design_server; do
     cd "$SOURCE"
     # shellcheck disable=SC2086 # ARCH_FLAGS and NVTX_INC are deliberately word-split flag lists.
-    "$CUDA_HOME/bin/nvcc" -ccbin "$PH_CXX" -std=c++17 $ARCH_FLAGS $NVTX_INC -O1 \
+    "$CUDA_HOME/bin/nvcc" -ccbin "$PH_CXX" -std=c++17 $ARCH_FLAGS $NVTX_INC -O3 \
         --default-stream per-thread "grad/$PROGRAM.cu" \
         -o "$ROOT/build/grad/$PROGRAM.building" -lcublas -lcublasLt -ldl \
         -Xlinker -rpath -Xlinker "${CUDA_RUNTIME_LIBS:-$CUDA_HOME/targets/x86_64-linux/lib}"

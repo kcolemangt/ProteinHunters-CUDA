@@ -2,14 +2,14 @@
   "overlay": {
     "directory": "native_overlay",
     "cuda_patch": "native_overlay/cuda.patch",
-    "cuda_patch_sha256": "ea1c7dcd65080ed1e9a73f1d3750930e9c8ac75edbee94fd34f9c3e27b718b1e",
+    "cuda_patch_sha256": "b96671d673fb79ce654f8f2457e7ada0814f45649939831cc2ae8daa3913d7f6",
     "cpp_patch": "native_overlay/cpp.patch",
     "cpp_patch_sha256": "9b483a18b87759b48d5faa755a4a01a3edc934a5af584f6ef6f3ce7e93d29596",
     "files_directory": "native_overlay/files",
     "file_map": {
       "allatom/src/design_soft.cuh": "af3/src/design_soft.cuh"
     },
-    "result_tree": "c41f070354efe33cd0d4bd621c295d400b6af8ce"
+    "result_tree": "50347ab7ec904aa37f40bb73070671dd6311faab"
   },
   "source_directory": "native/colabfold-cuda",
   "upstream": {

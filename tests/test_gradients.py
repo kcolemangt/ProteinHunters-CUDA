@@ -87,10 +87,33 @@ def test_activation_reuse_rejects_invalid_budget(tmp_path, budget):
         worker(tmp_path, activation_cache_mb=budget)
 
 
-@pytest.mark.parametrize("options", [{"model": "openbind0"}, {"recycles": 1}])
+@pytest.mark.parametrize("options", [{"model": "esmfold2"}, {"recycles": 1}])
 def test_activation_reuse_rejects_unqualified_paths(tmp_path, options):
-    with pytest.raises(ValueError, match="zero-recycle Boltz-2"):
-        worker(tmp_path, activation_cache_mb=8192, **options)
+    kwargs = {"esm_bundle": tmp_path} if options.get("model") == "esmfold2" else {}
+    with pytest.raises(ValueError, match="zero-recycle all-atom"):
+        worker(tmp_path, activation_cache_mb=8192, **options, **kwargs)
+
+
+def test_activation_reuse_allows_all_atom_models(tmp_path, monkeypatch):
+    import subprocess
+
+    commands = []
+    original = subprocess.Popen
+
+    def launch(command, **kwargs):
+        commands.append(command)
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setenv("PH_WEIGHT_FILE", "boltz2.int8.bin.zst")
+    with worker(
+        tmp_path,
+        model="opendde",
+        bin_centers=[1.0, 2.0],
+        activation_cache_mb=8192,
+    ) as session:
+        session.evaluate(np.ones((2, 20), dtype=np.float32) / 20)
+    assert "--activation-cache-mb=8192" in commands[0]
 
 
 def test_ef2_zero_recycles_overrides_native_checkpoint_default(tmp_path, monkeypatch):

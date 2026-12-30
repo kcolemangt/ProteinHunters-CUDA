@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
   GK(cudaSetDevice(device));
   CB(cublasCreate(&H)); CB(cublasSetStream(H, STREAM));
   g::STREAM = STREAM;
-  g::init(); g::setTf32(tf32); g::BF16=bf16; g::WEIGHT_GRADS=weightGrads;g::af3::COMPACT_DESIGN_ACTIVATIONS=activationCacheMb>0;
+  g::init(); g::setTf32(tf32); g::BF16=bf16; g::WEIGHT_GRADS=weightGrads;g::af3::COMPACT_DESIGN_ACTIVATIONS=!weightGrads;
   if(activationCacheMb)g::ARENA.growable();
   const std::string dialectFamily =
       (family == "openfold3") ? "openbind0" : (family == "protenix1") ? "protenix2" : family;
@@ -543,9 +543,11 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
       g::design::contactBackwardK<<<g::blocks(nn),256,0,STREAM>>>(logits,mids,maps,coef,dlog,n,dh.bins,ci,ca);
     restraints.backward(logits,mids,dlog,n,dh.bins);
     auto dp=g::ARENA.zeros(nn*te.C),ds=g::ARENA.zeros(n*te.Cs);
+    auto dpNext=g::ARENA.get(nn*te.C),dsNext=g::ARENA.get(n*te.Cs);
     g::af3::distogramBackward(dh,pairs.back(),n,dlog,dp);
     auto dtf=g::ARENA.zeros(n*te.F);
     auto dmsa=g::ARENA.zeros((size_t)t.S*n*te.Cm);
+    auto dmsaNext=g::ARENA.get((size_t)t.S*n*te.Cm);
 
     // With a detached state the final pass still sees the recycled inputs, but
     // only its direct dependence on the sequence contributes to the gradient.
@@ -574,18 +576,20 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
         g::af3::PairformerSave saved;
         if(pfCached[k])saved=pfSaved[k];
         else {StageTimer timer(profiler,"pairformer-recompute");auto op=g::ARENA.get(nn*Cz),os=g::ARENA.get(n*te.Cs);saved=g::af3::pairformerForward(pf[k],dl,pairs[nMsa+k],singles[k],pairMask,pairMask,seqMask,nullptr,op,os,n);}
-        auto dpi=g::ARENA.zeros(nn*Cz),dsi=g::ARENA.zeros(n*te.Cs);
-        {StageTimer timer(profiler,"pairformer-backward");g::af3::pairformerBackward(pf[k],dl,saved,pairMask,pairMask,seqMask,dp,ds,dpi,dsi,nullptr);}
-        GK(cudaMemcpyAsync(dp,dpi,nn*Cz*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));GK(cudaMemcpyAsync(ds,dsi,n*te.Cs*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));}
+        GK(cudaMemsetAsync(dpNext,0,nn*Cz*sizeof(g::real),STREAM));
+        GK(cudaMemsetAsync(dsNext,0,recycleSingleBytes,STREAM));
+        {StageTimer timer(profiler,"pairformer-backward");g::af3::pairformerBackward(pf[k],dl,saved,pairMask,pairMask,seqMask,dp,ds,dpNext,dsNext,nullptr);}
+        std::swap(dp,dpNext);std::swap(ds,dsNext);}
       auto dz=doubleAdd?g::cloneR(dp,nn*te.C):nullptr;
       GK(cudaMemsetAsync(dmsa,0,(size_t)t.S*n*te.Cm*sizeof(g::real),STREAM));
       for(int k=nMsa;k-->0;){
         g::Scratch sc;g::af3::MsaSave saved;
         if(msaCached[k])saved=msaSaved[k];
         else {StageTimer timer(profiler,"msa-recompute");auto om=g::ARENA.get((size_t)t.S*n*te.Cm),op=g::ARENA.get(nn*te.C);saved=g::af3::msaForward(msaB[k],dl,msas[k],pairs[k],msaMask,pairMask,pairMask,seqMask,om,op,t.S,n);}
-        auto dpi=g::ARENA.zeros(nn*te.C),dmi=g::ARENA.zeros((size_t)t.S*n*te.Cm);
-        {StageTimer timer(profiler,"msa-backward");g::af3::msaBackward(msaB[k],dl,saved,msaMask,pairMask,pairMask,seqMask,dmsa,dp,dmi,dpi);}
-        GK(cudaMemcpyAsync(dp,dpi,nn*te.C*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));GK(cudaMemcpyAsync(dmsa,dmi,(size_t)t.S*n*te.Cm*sizeof(g::real),cudaMemcpyDeviceToDevice,STREAM));}
+        GK(cudaMemsetAsync(dpNext,0,recyclePairBytes,STREAM));
+        GK(cudaMemsetAsync(dmsaNext,0,(size_t)t.S*n*te.Cm*sizeof(g::real),STREAM));
+        {StageTimer timer(profiler,"msa-backward");g::af3::msaBackward(msaB[k],dl,saved,msaMask,pairMask,pairMask,seqMask,dmsa,dp,dmsaNext,dpNext);}
+        std::swap(dp,dpNext);std::swap(dmsa,dmsaNext);}
       if(dz)g::add(dp,dz,nn*te.C);
       if(!templateSlots.empty()){auto incoming=g::cloneR(dp,nn*te.C);g::af3::templateBackward(templateModel,templateSlots,templateSave,pairMask,incoming,dp);}
       g::af3::trunkEmbedBackward(te,eb,es,tf,dp,ds,dmsa,dtf,rc?dprevP:nullptr,rc?dprevS:nullptr);
@@ -603,7 +607,7 @@ if(concatenatedFeature&&designBinCenters.empty())throw std::runtime_error("A con
     if(tfm.atomOnly)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,tfm.sum.res.w,tfm.sum.prof.w,dpseudo,n,te.F,profileMode==1||profileMode==6,vocabOffset,vocabSize);
     else if(chaiFeature)g::design::boltzSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,chaiRes,chaiProf,dpseudo,n,te.F,profileMode==1||profileMode==6,vocabOffset,vocabSize);
     else g::design::af3SoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dtf,dm,dpseudo,n,te.F,profileMode,vocabOffset,vocabSize);
-    if(msaMode==0||msaMode==4)g::design::msaSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(dmsaAll,dm,designQueryWeights,dpseudo,n,te.Cm,t.S,msaMode==4,vocabOffset,vocabSize);
+    if(msaMode==0||msaMode==4)g::design::msaSoftBackwardK<<<g::blocks(n*20),256,0,STREAM>>>(unroll?dmsaAll:dmsa,dm,designQueryWeights,dpseudo,n,te.Cm,t.S,msaMode==4,vocabOffset,vocabSize);
 
   };
 

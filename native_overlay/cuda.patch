@@ -677,14 +677,14 @@ index beac1ee..be23857 100644
  recipe (OpenFold3, Boltz-2, Protenix, Mol-1, RoseTTAFold3), read from that project's own training code.
  
 diff --git a/grad/af3.cuh b/grad/af3.cuh
-index f344dec..c9ae831 100644
+index f344dec3..4831e280 100644
 --- a/grad/af3.cuh
 +++ b/grad/af3.cuh
 @@ -15,6 +15,7 @@
  
  namespace grad {
  namespace af3 {
-+inline bool COMPACT_DESIGN_ACTIVATIONS = false;
++using grad::COMPACT_DESIGN_ACTIVATIONS;
  
  struct Dialect {
    bool swapTransposedBias = false, divideByLength = false;
@@ -735,7 +735,148 @@ index f344dec..c9ae831 100644
  #endif
    Scratch scratch;
    size_t rows = s.rows;
-@@ -540,20 +556,21 @@ struct PairformerSave {
+@@ -179,6 +195,7 @@ struct GridAttn {
+   int C = 0, H = 0, D = 0;
+   bool transpose = false;
+   bool untransposedResidual = false;   // chai-1's parallel block: the column pass's update added as it comes out
++  mutable void* packedW = nullptr;
+ };
+ struct GridSave { LnSave ln; real *xn, *act, *nb, *qkvg, *o; int n; real* lse = nullptr; bool bf = false; real* W = nullptr; void* og = nullptr; };   // (bf: xn, act, qkvg [nn, 4 HD] and W [C, 4 HD] in bf16)
+ // rawBias [nn, H] -> nb [H, nn], the column direction's source transposed when swap
+@@ -188,7 +205,7 @@ __global__ void gridBiasK(const real* raw, real* nb, int n, int H, bool swap, bo
+   if (t >= nn * H) return;
+   int h = t / nn; size_t ij = t % nn;
+   size_t i = ij / n, j = ij % n, src = swap ? j * n + i : ij;
+-  if (back) atomicAdd(const_cast<real*>(&raw[src * H + h]), nb[t]);   // (raw is the gradient here)
++  if (back) const_cast<real*>(raw)[src * H + h] = nb[t];   // (1-to-1 bijection; raw is the gradient here)
+   else nb[t] = raw[src * H + h];
+ }
+ inline Sdpa gridSdpa(const GridAttn& g, int n, const real* keyMask, const real* nb, real* dnb = nullptr) {
+@@ -225,45 +242,77 @@ inline GridSave gridForwardBf(const GridAttn& g, const Dialect& d, const real* p
+                               const real* maskT, real* out, int n, const Resid& rs = Resid{}) {
+   const size_t nn = (size_t)n * n;
+   const int HD = g.H * g.D;
++  const int P = 4 * HD;
+   GridSave s; s.n = n; s.bf = true;
+-  bf* xn = bfGet(nn * g.C);
+-  s.ln = lnForward(g.ln, pair, xn, nn);
+-  s.nb = ARENA.get(nn * g.H);
+-  {
+-    Scratch scratch;
+-    real* raw = ARENA.get(nn * g.H);
+-    linearFwdBf(g.bias, xn, raw, nn);
+-    gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(raw, s.nb, n, g.H, g.transpose && d.swapTransposedBias, false);
++  const bool compact = !WEIGHT_GRADS && COMPACT_DESIGN_ACTIVATIONS;
++  bf* W;
++  if (!g.q.w.g) {
++    if (!g.packedW) {
++      GK(cudaMalloc(&g.packedW, (size_t)g.C * P * sizeof(bf)));
++      packQkvg(g, static_cast<bf*>(g.packedW), nullptr, false);
++    }
++    W = static_cast<bf*>(g.packedW);
++  } else {
++    W = bfGet((size_t)g.C * P);
++    packQkvg(g, W, nullptr, false);
+   }
+-  bf* act = xn;
+-  if (g.transpose) { act = bfGet(nn * g.C); swap01(xn, act, n, n, g.C); }
+-  const int P = 4 * HD;
+-  bf* W = bfGet((size_t)g.C * P);
+-  packQkvg(g, W, nullptr, false);
++  s.W = reinterpret_cast<real*>(W);
++  s.nb = ARENA.get(nn * g.H);
+   bf* qkvg = bfGet(nn * P);
+-  mmBf(act, W, qkvg, (int)nn, g.C, P);
++  s.qkvg = reinterpret_cast<real*>(qkvg);
++  bf* xn = nullptr;
++  bf* act = nullptr;
++  if (compact) {
++    s.ln.x = pair;
++    s.ln.mean = ARENA.get(nn);
++    s.ln.rstd = ARENA.get(nn);
++    if (g.ln.saveBf) { s.ln.xb = bfGet(nn * g.C); s.ln.x = nullptr; }
++    Scratch sc;
++    bf* xtmp = bfGet(nn * g.C);
++    auto ln = lnForward(g.ln, pair, xtmp, nn);
++    GK(cudaMemcpyAsync(s.ln.mean, ln.mean, nn * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaMemcpyAsync(s.ln.rstd, ln.rstd, nn * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.ln.xb), ln.xb, nn * g.C * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    {
++      Scratch sc2;
++      real* raw = ARENA.get(nn * g.H);
++      linearFwdBf(g.bias, xtmp, raw, nn);
++      gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(raw, s.nb, n, g.H, g.transpose && d.swapTransposedBias, false);
++    }
++    bf* atmp = xtmp;
++    if (g.transpose) { atmp = bfGet(nn * g.C); swap01(xtmp, atmp, n, n, g.C); }
++    mmBf(atmp, W, qkvg, (int)nn, g.C, P);
++  } else {
++    xn = bfGet(nn * g.C);
++    s.ln = lnForward(g.ln, pair, xn, nn);
++    {
++      Scratch scratch;
++      real* raw = ARENA.get(nn * g.H);
++      linearFwdBf(g.bias, xn, raw, nn);
++      gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(raw, s.nb, n, g.H, g.transpose && d.swapTransposedBias, false);
++    }
++    act = xn;
++    if (g.transpose) { act = bfGet(nn * g.C); swap01(xn, act, n, n, g.C); }
++    mmBf(act, W, qkvg, (int)nn, g.C, P);
++  }
+   const Linear* roles[4] = {&g.q, &g.k, &g.v, &g.gate};
+   for (int r = 0; r < 4; ++r)
+     if (roles[r]->hasBias) biasAddLdK<<<blocks(nn * HD), 256, 0, STREAM>>>(qkvg + r * HD, roles[r]->b.w, nn, HD, P);
+   bf *q = qkvg, *k = q + HD, *v = k + HD, *gt = v + HD;
+   bf* ob = bfGet(nn * HD);   // the attention's output in bf16
+   s.o = reinterpret_cast<real*>(ob);
+-  bf* og = bfGet(nn * HD);   // (kept for the output projection's weight gradient)
+-  {
+-    // the gate's sigmoid (over the raw gate, in place) and its product with the output in the attention's epilogue
+-    // (flash::gridForwardBf), where the shape has that kernel
+-    const Sdpa sd_ = gridSdpa(g, n, g.transpose ? maskT : mask, s.nb);
+-    s.lse = ARENA.get((size_t)2 * sd_.B * sd_.H * sd_.Q);
+-    if (!FLASH || !flash::gridForwardBf(sd_, q, P, k, P, v, P, ob, HD, s.lse, gt, P, og, HD)) {
+-      gateSigLdBfK<<<blocks(nn * HD), 256, 0, STREAM>>>(gt, nn, HD, P);
+-      sdpaForwardBf(sd_, q, P, k, P, v, P, ob, HD, s.lse);
+-      gateMulBfK<<<blocks(nn * HD), 256, 0, STREAM>>>(og, ob, gt, nn, HD, P);
+-    }
+-  }
+-  s.xn = reinterpret_cast<real*>(xn); s.act = reinterpret_cast<real*>(act); s.qkvg = reinterpret_cast<real*>(qkvg);
+-  s.W = reinterpret_cast<real*>(W);
++  const Sdpa sd_ = gridSdpa(g, n, g.transpose ? maskT : mask, s.nb);
++  s.lse = ARENA.get((size_t)2 * sd_.B * sd_.H * sd_.Q);
++  s.xn = reinterpret_cast<real*>(xn); s.act = reinterpret_cast<real*>(act);
++  bf* og = compact ? nullptr : bfGet(nn * HD);
+   s.og = og;
+   Scratch scratch;
++  if (compact) og = bfGet(nn * HD);
++  if (!FLASH || !flash::gridForwardBf(sd_, q, P, k, P, v, P, ob, HD, s.lse, gt, P, og, HD)) {
++    gateSigLdBfK<<<blocks(nn * HD), 256, 0, STREAM>>>(gt, nn, HD, P);
++    sdpaForwardBf(sd_, q, P, k, P, v, P, ob, HD, s.lse);
++    gateMulBfK<<<blocks(nn * HD), 256, 0, STREAM>>>(og, ob, gt, nn, HD, P);
++  }
+   if (!g.transpose || g.untransposedResidual) {
+     if (!rs.in) { linearFwdBf(g.out, og, out, nn, 1.f); return s; }
+     linearFwdBf(g.out, og, out, nn);
+@@ -323,7 +372,7 @@ inline void gridBackwardBf(GridAttn& g, const Dialect& d, const GridSave& s, con
+   mmBTBf(dqkvg, W, dact, (int)nn, g.C, P);
+   bf* dxn = dact;
+   if (g.transpose) { dxn = bfGet(nn * g.C); swap01(dact, dxn, n, n, g.C); }
+-  real* draw = ARENA.zeros(nn * g.H);
++  real* draw = ARENA.get(nn * g.H);
+   gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(draw, dnb, n, g.H, g.transpose && d.swapTransposedBias, true);
+   linearBwdBf(g.bias, xn, toBf(draw, nn * g.H), dxn, nn, true);
+   lnBackward(g.ln, s.ln, dxn, dpair, nn, true);
+@@ -404,7 +453,7 @@ inline void gridBackward(GridAttn& g, const Dialect& d, const GridSave& s, const
+   g.gate.backward(s.act, dg, dact, nn, true);
+   real* dxn = dact;
+   if (g.transpose) { dxn = ARENA.get(nn * g.C); swap01(dact, dxn, n, n, g.C); }
+-  real* draw = ARENA.zeros(nn * g.H);
++  real* draw = ARENA.get(nn * g.H);
+   gridBiasK<<<blocks(nn * g.H), 256, 0, STREAM>>>(draw, dnb, n, g.H, g.transpose && d.swapTransposedBias, true);
+   g.bias.backward(s.xn, draw, dxn, nn, true);
+   lnBackward(g.ln, s.ln, dxn, dpair, nn, true);
+@@ -540,20 +589,21 @@ struct PairformerSave {
  inline void forEachParam(Pairformer& b, const std::string& pre, int Cz, int Cs, int Hp, int Dp, int Hs, int Ds,
                           int pairFactor, int singleFactor, bool gridBiases, bool hasSingle,
                           const std::function<void(const std::string&, Param&, size_t)>& f, bool hasGrid = true,
@@ -763,6 +904,24 @@ index f344dec..c9ae831 100644
      lin(n + sep + "gatingLinear", t->gating, Cz, Cz);
    }
    for (auto* g : {&b.grid1, &b.grid2}) {
+@@ -662,8 +712,8 @@ inline void pairformerBackward(Pairformer& b, const Dialect& d, const Pairformer
+                                real* dpair, real* dsingle, real* dextra) {
+   const int n = s.n, Cz = b.triOut.C;
+   size_t nn = (size_t)n * n;
+-  real* dp = cloneR(dpairOut, nn * Cz);
+   if (b.parallel) {
++    real* dp = cloneR(dpairOut, nn * Cz);
+     real* dIn = cloneR(dpairOut, nn * Cz);       // the input's gradient: the residual, and every update's
+     if (b.hasSingle) {
+       const int Cs = b.single.C;
+@@ -707,6 +757,7 @@ inline void pairformerBackward(Pairformer& b, const Dialect& d, const Pairformer
+     return;
+   }
+ #endif
++  real* dp = cloneR(dpairOut, nn * Cz);
+   if (b.hasSingle) {
+     Range r_("bw.single");
+     const int Cs = b.single.C;
 diff --git a/grad/af3embed.cuh b/grad/af3embed.cuh
 index eef34e1..357ea48 100644
 --- a/grad/af3embed.cuh
@@ -917,7 +1076,7 @@ index d7228eb..f87d5b3 100644
    real* dqn = ARENA.get(pairs * m.Cq); m.query.backward(s.qn, dq, dqn, pairs);
    lnBackward(m.qln, s.lq, dqn, dpair, pairs, true);
 diff --git a/grad/core.cuh b/grad/core.cuh
-index 9512a93..f1a1c06 100644
+index 9512a93b..30bc9ad2 100644
 --- a/grad/core.cuh
 +++ b/grad/core.cuh
 @@ -39,6 +39,7 @@ typedef float real;
@@ -928,6 +1087,59 @@ index 9512a93..f1a1c06 100644
  inline cublasStatus_t xgemm(cublasHandle_t h, cublasOperation_t a, cublasOperation_t b, int m, int n, int k,
                              const float* al, const float* A, int la, const float* B, int lb, const float* be, float* C, int lc) {
    if (BF16)
+@@ -101,6 +102,7 @@ inline void setBf16(bool on) { BF16 = on; }
+ // (Parameter gradients that are float atomics - the LayerNorms' scale and offset, the bias column sums - still differ
+ // in the last bits; with frozen weights, allocParamFrozen, there are none.)
+ inline bool DETERMINISTIC = false;
++inline bool COMPACT_DESIGN_ACTIVATIONS = false;
+ inline void setDeterministic(bool on) { DETERMINISTIC = on; }
+ inline void setTf32(bool on) {
+   TF32 = on;
+@@ -294,6 +296,7 @@ struct Param {
+   std::string name;
+   real* w = nullptr;
+   real* g = nullptr;
++  mutable void* wb = nullptr;
+   size_t n = 0;
+   int fanIn = 0;      // a linear weight's input width (set where the module knows it; 0 elsewhere) - what an initialiser scales by
+ };
+@@ -670,13 +673,25 @@ inline void unpackLinearGrads(const Linear* const* L, int n, const float* dW) {
+ // (biasAddK), its gradient summed in float (colSumBf: ops.cuh)
+ template <class Y> __global__ void biasAddK(Y* y, const float* b, size_t rows, int C);
+ inline void colSumBf(float* g, const bf* d, size_t rows, int C, int ld);
++inline const bf* paramBf(const Param& p) {
++  if (!p.g) {
++    if (!p.wb && p.w && p.n) {
++      bf* d;
++      GK(cudaMalloc(&d, p.n * sizeof(bf)));
++      toBf(p.w, d, p.n);
++      p.wb = d;
++    }
++    return static_cast<const bf*>(p.wb);
++  }
++  return toBf(p.w, p.n);
++}
+ template <class Y>
+ inline void linearFwdBf(const Linear& l, const bf* x, Y* y, size_t rows, float beta = 0, bool relu = false) {
+   {
+     Scratch scratch;
+-    const bf* w = toBf(l.w.w, (size_t)l.K * l.N);
++    const bf* w = paramBf(l.w);
+     if (sizeof(Y) == 2 && (l.hasBias || relu)) {   // (a float output's float bias: cuBLASLt plans it, then refuses it)
+-      ltLinear(x, w, l.trans, l.hasBias ? toBf(l.b.w, l.N) : bfZeros(l.N), relu, y, (int)rows, l.K, l.N, beta);
++      ltLinear(x, w, l.trans, l.hasBias ? paramBf(l.b) : bfZeros(l.N), relu, y, (int)rows, l.K, l.N, beta);
+       return;
+     }
+     if (l.trans) mmBTBf(x, w, y, (int)rows, l.N, l.K, beta);
+@@ -692,7 +707,7 @@ inline void linearBwdBf(Linear& l, const bf* x, const bf* dy, DX* dx, size_t row
+   if (l.hasBias) colSumBf(l.b.g, dy, rows, l.N, l.N);
+   if (!dx) return;
+   Scratch scratch;
+-  const bf* w = toBf(l.w.w, (size_t)l.K * l.N);
++  const bf* w = paramBf(l.w);
+   if (l.trans) mmBf(dy, w, dx, (int)rows, l.N, l.K, accumulate ? 1.f : 0.f);
+   else mmBTBf(dy, w, dx, (int)rows, l.K, l.N, accumulate ? 1.f : 0.f);
+ }
 diff --git a/grad/ef2trunk.cuh b/grad/ef2trunk.cuh
 index e819068..dd28d16 100644
 --- a/grad/ef2trunk.cuh
@@ -1102,6 +1314,157 @@ index 088b72b..b57f044 100644
  }
  #endif
  inline void lnBackward(LayerNorm& ln, const LnSave& s, const real* dy, real* dx, size_t rows, bool accumulate) {
+diff --git a/grad/pair.cuh b/grad/pair.cuh
+index 82f0bffe..ef6b0e8e 100644
+--- a/grad/pair.cuh
++++ b/grad/pair.cuh
+@@ -17,6 +17,8 @@ struct TriMul {
+   bool divideByLength = false;        // RoseTTAFold3: the contraction / n before the centre norm
+   bool swapAB = false;                // Boltz's incoming form, sum_k a_ki b_kj: a and b in each other's place
+   bool masked = true;                 // (BioEmu2's carry no mask)
++  mutable void* packedW = nullptr;
++  mutable void* packedBias = nullptr;
+ };
+ struct TriMulSave {
+   LnSave lnIn, lnC;
+@@ -430,35 +432,83 @@ inline TriMulSave triMulForwardBf(const TriMul& m, const X* pair, const real* ma
+   const int I2 = 2 * m.I, P = 2 * I2 + m.C;
+   TriMulSave s;
+   s.L = L; s.bf = true;
+-  bf* xn = bfGet(rows * m.C);
+-  s.lnIn = lnForward(m.lnIn, pair, xn, rows);
++  const bool compact = !WEIGHT_GRADS && COMPACT_DESIGN_ACTIVATIONS;
+   const Linear* roles[3] = {&m.proj, &m.gate, &m.gating};
+-  bf* bias;
+-  bf* W = packLinears(roles, 3, &bias);
++  bf* bias = nullptr;
++  bf* W = nullptr;
++  if (!m.proj.w.g) {
++    if (!m.packedW) {
++      Scratch sc;
++      bf* tmpBias = nullptr;
++      bf* tmpW = packLinears(roles, 3, &tmpBias);
++      GK(cudaMalloc(&m.packedW, (size_t)m.C * P * sizeof(bf)));
++      GK(cudaMemcpyAsync(m.packedW, tmpW, (size_t)m.C * P * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++      if (tmpBias) {
++        GK(cudaMalloc(&m.packedBias, (size_t)P * sizeof(bf)));
++        GK(cudaMemcpyAsync(m.packedBias, tmpBias, (size_t)P * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++      }
++    }
++    W = static_cast<bf*>(m.packedW);
++    bias = static_cast<bf*>(m.packedBias);
++  } else {
++    W = packLinears(roles, 3, &bias);
++  }
+   const int GS = I2 + m.C;
+   bf* gs = bfGet(rows * GS);
+   bf* ab = bfGet(rows * I2);                                      // channel-major a then b
+-  dim3 b(32, 8);
+-  if (m.C == 128 && I2 % 32 == 0) {   // (the fused projection: triProjK)
+-    static bool attr = false;
+-    if (!attr) { GK(cudaFuncSetAttribute(triProjK<128, 64>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)triProjSmem<128, 64>())); attr = true; }
+-    triProjK<128, 64><<<(unsigned)((rows + 63) / 64), 256, triProjSmem<128, 64>(), STREAM>>>(xn, W, bias,
+-        m.masked ? mask : nullptr, ab, gs, rows, I2, m.C, m.interleaved);
++  bf* xn = nullptr;
++  if (compact) {
++    s.lnIn.x = sizeof(X) == 2 ? nullptr : reinterpret_cast<const real*>(pair);
++    s.lnIn.mean = ARENA.get(rows);
++    s.lnIn.rstd = ARENA.get(rows);
++    if (sizeof(X) == 2 || m.lnIn.saveBf) { s.lnIn.xb = bfGet(rows * m.C); s.lnIn.x = nullptr; }
++    Scratch sc;
++    bf* xtmp = bfGet(rows * m.C);
++    auto ln = lnForward(m.lnIn, pair, xtmp, rows);
++    GK(cudaMemcpyAsync(s.lnIn.mean, ln.mean, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaMemcpyAsync(s.lnIn.rstd, ln.rstd, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    if (ln.xb) GK(cudaMemcpyAsync(const_cast<void*>(s.lnIn.xb), ln.xb, rows * m.C * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    dim3 b(32, 8);
++    if (m.C == 128 && I2 % 32 == 0) {
++      static bool attr = false;
++      if (!attr) { GK(cudaFuncSetAttribute(triProjK<128, 64>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)triProjSmem<128, 64>())); attr = true; }
++      triProjK<128, 64><<<(unsigned)((rows + 63) / 64), 256, triProjSmem<128, 64>(), STREAM>>>(xtmp, W, bias,
++          m.masked ? mask : nullptr, ab, gs, rows, I2, m.C, m.interleaved);
++    } else {
++      bf* pre;
++      GK(cudaMallocAsync(&pre, rows * P * sizeof(bf), STREAM));
++      if (bias) ltLinear(xtmp, W, false, bias, false, pre, (int)rows, m.C, P, 0.f);
++      else mmBf(xtmp, W, pre, (int)rows, m.C, P);
++      dim3 g((unsigned)((rows + 31) / 32), (I2 + 31) / 32);
++      triPrepBfK<<<g, b, 0, STREAM>>>(pre, mask, ab, rows, I2, P, m.interleaved, m.masked, gs, GS);
++      gateSigCopyBfK<<<blocks(rows * m.C), 256, 0, STREAM>>>(pre + 2 * I2, P, gs + I2, GS, rows, m.C);
++      GK(cudaFreeAsync(pre, STREAM));
++    }
+   } else {
+-    bf* pre;   // (a temporary: the backward keeps the two sigmoids, gs [rows][I2 + C], and ab)
+-    GK(cudaMallocAsync(&pre, rows * P * sizeof(bf), STREAM));
+-    if (bias) ltLinear(xn, W, false, bias, false, pre, (int)rows, m.C, P, 0.f);
+-    else mmBf(xn, W, pre, (int)rows, m.C, P);
+-    dim3 g((unsigned)((rows + 31) / 32), (I2 + 31) / 32);
+-    triPrepBfK<<<g, b, 0, STREAM>>>(pre, mask, ab, rows, I2, P, m.interleaved, m.masked, gs, GS);
+-    gateSigCopyBfK<<<blocks(rows * m.C), 256, 0, STREAM>>>(pre + 2 * I2, P, gs + I2, GS, rows, m.C);
+-    GK(cudaFreeAsync(pre, STREAM));
++    xn = bfGet(rows * m.C);
++    s.lnIn = lnForward(m.lnIn, pair, xn, rows);
++    dim3 b(32, 8);
++    if (m.C == 128 && I2 % 32 == 0) {   // (the fused projection: triProjK)
++      static bool attr = false;
++      if (!attr) { GK(cudaFuncSetAttribute(triProjK<128, 64>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)triProjSmem<128, 64>())); attr = true; }
++      triProjK<128, 64><<<(unsigned)((rows + 63) / 64), 256, triProjSmem<128, 64>(), STREAM>>>(xn, W, bias,
++          m.masked ? mask : nullptr, ab, gs, rows, I2, m.C, m.interleaved);
++    } else {
++      bf* pre;   // (a temporary: the backward keeps the two sigmoids, gs [rows][I2 + C], and ab)
++      GK(cudaMallocAsync(&pre, rows * P * sizeof(bf), STREAM));
++      if (bias) ltLinear(xn, W, false, bias, false, pre, (int)rows, m.C, P, 0.f);
++      else mmBf(xn, W, pre, (int)rows, m.C, P);
++      dim3 g((unsigned)((rows + 31) / 32), (I2 + 31) / 32);
++      triPrepBfK<<<g, b, 0, STREAM>>>(pre, mask, ab, rows, I2, P, m.interleaved, m.masked, gs, GS);
++      gateSigCopyBfK<<<blocks(rows * m.C), 256, 0, STREAM>>>(pre + 2 * I2, P, gs + I2, GS, rows, m.C);
++      GK(cudaFreeAsync(pre, STREAM));
++    }
+   }
+   // (the centre is a temporary: its LayerNorm saves it centred in bf16 - nothing else in the backward reads it)
+   real* center;
+   GK(cudaMallocAsync(&center, rows * m.I * sizeof(real), STREAM));
+   s.center = center;
+-  bf* cn = bfGet(rows * m.I);
++  dim3 b(32, 8);
+   {
+     Scratch scratch;
+     const bf *A = ab, *B = ab + (size_t)m.I * rows;
+@@ -471,11 +521,29 @@ inline TriMulSave triMulForwardBf(const TriMul& m, const X* pair, const real* ma
+     dim3 g2((unsigned)((rows + 31) / 32), (m.I + 31) / 32);
+     channelsTBf<<<g2, b, 0, STREAM>>>(ccm, nullptr, s.center, rows, m.I, false, 1);
+   }
+-  s.lnC = lnForward(m.lnCenter, s.center, cn, rows, true);
+-  GK(cudaFreeAsync(center, STREAM));
+-  s.center = nullptr;
+-  bf* po = bfGet(rows * m.C);   // the output projection before its gate, kept (the backward recomputed it)
+-  linearFwdBf(m.out, cn, po, rows);
++  bf* po = bfGet(rows * m.C);   // the output projection before its gate, kept (the backward reads it)
++  bf* cn = nullptr;
++  if (compact) {
++    s.lnC.x = nullptr;
++    s.lnC.mean = ARENA.get(rows);
++    s.lnC.rstd = ARENA.get(rows);
++    s.lnC.xb = bfGet(rows * m.I);
++    Scratch sc;
++    bf* cntmp = bfGet(rows * m.I);
++    auto ln = lnForward(m.lnCenter, s.center, cntmp, rows, true);
++    GK(cudaMemcpyAsync(s.lnC.mean, ln.mean, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaMemcpyAsync(s.lnC.rstd, ln.rstd, rows * sizeof(real), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaMemcpyAsync(const_cast<void*>(s.lnC.xb), ln.xb, rows * m.I * sizeof(bf), cudaMemcpyDeviceToDevice, STREAM));
++    GK(cudaFreeAsync(center, STREAM));
++    s.center = nullptr;
++    linearFwdBf(m.out, cntmp, po, rows);
++  } else {
++    cn = bfGet(rows * m.I);
++    s.lnC = lnForward(m.lnCenter, s.center, cn, rows, true);
++    GK(cudaFreeAsync(center, STREAM));
++    s.center = nullptr;
++    linearFwdBf(m.out, cn, po, rows);
++  }
+   if (rs.in && m.C % 4 == 0 && GS % 4 == 0 && ((uintptr_t)out | (uintptr_t)rs.in) % 16 == 0 && (uintptr_t)po % 8 == 0 &&
+       (uintptr_t)(gs + I2) % 8 == 0)
+     gateResid4K<<<blocks(rows * m.C / 4), 256, 0, STREAM>>>(reinterpret_cast<float4*>(out), reinterpret_cast<const float4*>(rs.in),
 diff --git a/grad/test_af3embed.cu b/grad/test_af3embed.cu
 index bfa4613..0d17735 100644
 --- a/grad/test_af3embed.cu
